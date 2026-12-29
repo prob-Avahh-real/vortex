@@ -41,19 +41,23 @@ auto Scheduler::start() -> Error {
 
     running_.store(true, std::memory_order_release);
 
+    // Publish every worker before any thread starts so worker_loop can
+    // iterate workers_ without racing start()'s push_back.
     for (int i = 0; i < config_.num_workers; ++i) {
         auto worker = std::make_unique<Worker>();
         worker->id = i;
         worker->engine = create_engine(config_.engine_type);
         worker->local_queue = std::make_unique<LocalQueue>();
         worker->running.store(true, std::memory_order_release);
+        workers_.push_back(std::move(worker));
+    }
 
+    for (auto& worker : workers_) {
         Worker* raw = worker.get();
         worker->thread = std::thread([this, raw]() {
             set_cpu_affinity(raw->id);
             worker_loop(*raw);
         });
-        workers_.push_back(std::move(worker));
     }
 
     return Error{};

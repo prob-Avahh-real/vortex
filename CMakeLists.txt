@@ -18,14 +18,18 @@ option(VORTEX_USE_ASAN "Enable AddressSanitizer" OFF)
 option(VORTEX_USE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
 option(VORTEX_USE_TSAN "Enable ThreadSanitizer" OFF)
 
-# Compiler warnings
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    add_compile_options(-Wall -Wextra -Wpedantic -Werror
-                        -Wshadow -Wnon-virtual-dtor -Wold-style-cast
-                        -Wcast-align -Wunused -Woverloaded-virtual
-                        -Wconversion -Wsign-conversion -Wnull-dereference
-                        -Wdouble-promotion -Wformat=2)
-endif()
+# Compiler warnings are applied only to Vortex targets so fetched
+# GoogleTest / Benchmark sources are not built with -Werror.
+function(vortex_apply_warnings target)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE
+            -Wall -Wextra -Wpedantic -Werror
+            -Wshadow -Wnon-virtual-dtor -Wold-style-cast
+            -Wcast-align -Wunused -Woverloaded-virtual
+            -Wconversion -Wsign-conversion -Wnull-dereference
+            -Wdouble-promotion -Wformat=2)
+    endif()
+endfunction()
 
 # Sanitizers
 if(VORTEX_USE_ASAN)

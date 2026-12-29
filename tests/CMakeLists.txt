@@ -20,6 +20,7 @@ add_executable(vortex_tests
 
 target_link_libraries(vortex_tests PRIVATE vortex GTest::gtest GTest::gtest_main Threads::Threads)
 target_compile_features(vortex_tests PRIVATE cxx_std_23)
+vortex_apply_warnings(vortex_tests)
 target_include_directories(vortex_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src

@@ -35,6 +35,7 @@ target_include_directories(vortex PUBLIC
 
 target_compile_features(vortex PUBLIC cxx_std_23)
 target_link_libraries(vortex PUBLIC Threads::Threads)
+vortex_apply_warnings(vortex)
 
 # DNS SRV lookups use the resolver library on Linux/glibc.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

@@ -240,15 +240,16 @@ RpcServer::~RpcServer() {
 
 auto RpcServer::start() -> Error {
     // Create listen socket
-    listen_fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (listen_fd_ < 0) {
+    int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
         return Error{Error::Code::kInternal, "socket creation failed"};
     }
+    listen_fd_.store(fd, std::memory_order_release);
 
     int optval = 1;
-    ::setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof(optval));
-    ::setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEPORT, &optval, sizeof(optval));
-    ::setsockopt(listen_fd_, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof(optval));
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof(optval));
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &optval, sizeof(optval));
+    ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof(optval));
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -260,19 +261,19 @@ auto RpcServer::start() -> Error {
         ::inet_pton(AF_INET, config_.bind_address.c_str(), &addr.sin_addr);
     }
 
-    if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
         return Error{Error::Code::kInternal, "bind failed"};
     }
 
     sockaddr_in bound{};
     socklen_t bound_len = sizeof(bound);
-    if (::getsockname(listen_fd_, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0) {
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0) {
         bound_port_ = ntohs(bound.sin_port);
     } else {
         bound_port_ = config_.port;
     }
 
-    if (::listen(listen_fd_, SOMAXCONN) < 0) {
+    if (::listen(fd, SOMAXCONN) < 0) {
         return Error{Error::Code::kInternal, "listen failed"};
     }
 
@@ -298,9 +299,10 @@ auto RpcServer::start() -> Error {
 auto RpcServer::shutdown() -> void {
     running_.store(false, std::memory_order_release);
 
-    if (listen_fd_ >= 0) {
-        ::close(listen_fd_);
-        listen_fd_ = -1;
+    int fd = listen_fd_.exchange(-1, std::memory_order_acq_rel);
+    if (fd >= 0) {
+        ::shutdown(fd, SHUT_RDWR);
+        ::close(fd);
     }
 
     for (auto& t : io_threads_) {
@@ -322,7 +324,11 @@ auto RpcServer::accept_loop() -> void {
         sockaddr_in client_addr{};
         socklen_t addr_len = sizeof(client_addr);
 
-        auto client_fd = ::accept4(listen_fd_,
+        int listen_fd = listen_fd_.load(std::memory_order_acquire);
+        if (listen_fd < 0) {
+            break;
+        }
+        auto client_fd = ::accept4(listen_fd,
                                     reinterpret_cast<sockaddr*>(&client_addr),
                                     &addr_len, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (client_fd < 0) {

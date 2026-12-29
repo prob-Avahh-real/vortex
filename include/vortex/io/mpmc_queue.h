@@ -193,7 +193,7 @@ class WorkStealingQueue {
 
     alignas(64) std::atomic<size_t> top_{0};     // Private end (owner reads/writes)
     alignas(64) std::atomic<size_t> bottom_{0};   // Public end (thieves steal from here)
-    T buffer_[Size];
+    T buffer_[Size]{};
 
 public:
     WorkStealingQueue() = default;

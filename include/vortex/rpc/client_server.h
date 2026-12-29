@@ -149,7 +149,7 @@ private:
     auto handle_connection(int client_fd) -> void;
 
     Config config_;
-    int listen_fd_ = -1;
+    std::atomic<int> listen_fd_{-1};
     uint16_t bound_port_ = 0;
     ServiceHandler handler_;
     std::atomic<bool> running_{false};
