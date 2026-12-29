@@ -8,6 +8,7 @@
 #include <vortex/metrics/metrics.h>
 
 #include <chrono>
+#include <cstring>
 #include <thread>
 
 using namespace vortex::rpc;
@@ -176,7 +177,6 @@ TEST(Metrics, Summary) {
 
     EXPECT_EQ(s.count(), 100u);
     auto p50 = s.quantile(0.5);
-    auto p90 = s.quantile(0.9);
     auto p99 = s.quantile(0.99);
 
     EXPECT_GE(p50, 45.0);
@@ -200,34 +200,48 @@ TEST(Metrics, RegistryPrometheusFormat) {
 // RPC Client test (stub — validates API without real network)
 // ==========================================================================
 
-TEST(RpcClient, ConstructionAndShutdown) {
+TEST(RpcClient, StartFailsWithoutServer) {
     RpcClient::Config cfg;
     cfg.service_name = "test-service";
 
     RpcClient client(cfg);
-    client.add_static_endpoint("127.0.0.1:9999");
+    client.add_static_endpoint("127.0.0.1:1");
 
-    // Without real server, start will fail — that's expected
     auto err = client.start();
-    // Don't assert on the result — depends on whether a server is running
+    EXPECT_TRUE(err);
     client.shutdown();
 }
 
-// ==========================================================================
-// RPC Server test (stub)
-// ==========================================================================
+TEST(RpcServer, EchoRoundTrip) {
+    RpcServer::Config server_cfg;
+    server_cfg.bind_address = "127.0.0.1";
+    server_cfg.port = 0;
+    server_cfg.io_threads = 2;
+    RpcServer server(server_cfg);
 
-TEST(RpcServer, EchoHandler) {
-    RpcServer::Config cfg;
-    cfg.port = 19999;  // Random port
-    RpcServer server(cfg);
-
-    int call_count = 0;
-    server.register_handler([&](uint16_t method_id, std::span<const std::byte> req) {
-        call_count++;
-        // Echo back the request
+    server.register_handler([](uint16_t, std::span<const std::byte> req) {
         return std::vector<std::byte>(req.begin(), req.end());
     });
 
-    EXPECT_GE(call_count, 0);
+    ASSERT_FALSE(server.start());
+    ASSERT_NE(server.bound_port(), 0);
+
+    RpcClient::Config client_cfg;
+    client_cfg.service_name = "echo";
+    client_cfg.request_timeout = std::chrono::milliseconds(2000);
+    RpcClient client(client_cfg);
+    client.add_static_endpoint("127.0.0.1:" + std::to_string(server.bound_port()));
+    ASSERT_FALSE(client.start());
+
+    std::string msg = "hello-vortex";
+    std::vector<std::byte> request(msg.size());
+    std::memcpy(request.data(), msg.data(), msg.size());
+    auto result = client.call("Echo", request);
+    ASSERT_TRUE(result.has_value());
+    std::string response(result->size(), '\0');
+    std::memcpy(response.data(), result->data(), result->size());
+    EXPECT_EQ(response, msg);
+
+    client.shutdown();
+    server.shutdown();
 }

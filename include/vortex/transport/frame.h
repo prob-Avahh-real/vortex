@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <span>
 
@@ -163,7 +164,12 @@ public:
     [[nodiscard]] auto next_frame() -> const Frame*;
 
     // Returns true if the parser has buffered partial data needing more bytes.
-    [[nodiscard]] auto needs_more_data() const -> bool { return !buffer_.empty(); }
+    [[nodiscard]] auto needs_more_data() const -> bool {
+        if (state_ == State::kHaveFrame) {
+            return buffer_.size() > bytes_needed_;
+        }
+        return !buffer_.empty();
+    }
 
     // Reset parser state for a new connection.
     void reset();
@@ -181,6 +187,7 @@ private:
     std::vector<std::byte> buffer_;
     size_t bytes_needed_ = kFrameHeaderSize;
     size_t payload_offset_ = 0;
+    bool frame_delivered_ = false;
 
     FrameHeader current_header_{};
     Frame current_frame_{};

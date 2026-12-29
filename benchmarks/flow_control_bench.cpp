@@ -22,4 +22,3 @@ static void BM_FlowControlReceive(benchmark::State& state) {
 }
 BENCHMARK(BM_FlowControlReceive);
 
-BENCHMARK_MAIN();

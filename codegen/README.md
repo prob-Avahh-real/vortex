@@ -1,20 +1,32 @@
 # Vortex RPC Code Generator
 
-The codegen tool compiles `.proto`-compatible IDL files into Vortex C++ stubs and skeletons.
+`vortex-codegen` parses a `.proto`-compatible IDL file and emits a C++ header with:
+- `constexpr Schema<N>` tables for each message
+- enums and nested message layouts
+- service method identifiers
+
+## Build
+
+The generator is built by the top-level CMake project:
+
+```bash
+cmake -B build -G Ninja -DVORTEX_BUILD_CODEGEN=ON
+cmake --build build --target vortex-codegen
+```
 
 ## Usage
 
 ```bash
-vortex-codegen --lang=cpp --out=generated/ my_service.proto
+./build/codegen/vortex-codegen --lang=cpp --out=generated/ my_service.proto
 ```
 
 ## Architecture
 
 ```
-.proto file → Parser (ANTLR or hand-written) → IR → C++ Generator
-                                                    → Vortex Schema Generator
+.proto file → hand-written recursive-descent parser → AST → C++ generator
 ```
 
 ## Status
 
-Phase 3 — not yet implemented. The codegen will share the IDL parser with the schema compiler.
+Implemented and covered by the `vortex_codegen_order` CTest case, which generates
+headers from `codegen/test_order.proto`.

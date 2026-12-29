@@ -45,7 +45,7 @@ constexpr Schema<11> kAllTypesSchema{{
 
 static void BM_WriteInt32(benchmark::State& state) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kFixedSchema)> writer(buf);
+    WireWriter<decltype(kFixedSchema)> writer(kFixedSchema, buf);
     for (auto _ : state) {
         writer.set_int32(3, 12345);
         benchmark::DoNotOptimize(buf);
@@ -55,7 +55,7 @@ BENCHMARK(BM_WriteInt32);
 
 static void BM_WriteInt64(benchmark::State& state) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kFixedSchema)> writer(buf);
+    WireWriter<decltype(kFixedSchema)> writer(kFixedSchema, buf);
     for (auto _ : state) {
         writer.set_int64(1, 12345678901234LL);
         benchmark::DoNotOptimize(buf);
@@ -65,7 +65,7 @@ BENCHMARK(BM_WriteInt64);
 
 static void BM_WriteDouble(benchmark::State& state) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kFixedSchema)> writer(buf);
+    WireWriter<decltype(kFixedSchema)> writer(kFixedSchema, buf);
     for (auto _ : state) {
         writer.set_double(2, 99.95);
         benchmark::DoNotOptimize(buf);
@@ -76,7 +76,7 @@ BENCHMARK(BM_WriteDouble);
 static void BM_WriteString32B(benchmark::State& state) {
     std::string s(32, 'x');
     std::array<std::byte, 256> buf{};
-    WireWriter<decltype(kMixedSchema)> writer(buf);
+    WireWriter<decltype(kMixedSchema)> writer(kMixedSchema, buf);
     for (auto _ : state) {
         writer.set_string(1, s);
         benchmark::DoNotOptimize(buf);
@@ -87,7 +87,7 @@ BENCHMARK(BM_WriteString32B);
 static void BM_WriteString256B(benchmark::State& state) {
     std::string s(256, 'y');
     std::array<std::byte, 512> buf{};
-    WireWriter<decltype(kMixedSchema)> writer(buf);
+    WireWriter<decltype(kMixedSchema)> writer(kMixedSchema, buf);
     for (auto _ : state) {
         writer.set_string(1, s);
         benchmark::DoNotOptimize(buf);
@@ -97,7 +97,7 @@ BENCHMARK(BM_WriteString256B);
 
 static void BM_WriteAllFields(benchmark::State& state) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kAllTypesSchema)> writer(buf);
+    WireWriter<decltype(kAllTypesSchema)> writer(kAllTypesSchema, buf);
     for (auto _ : state) {
         writer.set_bool(1, true);
         writer.set_int8(2, -50);
@@ -121,10 +121,10 @@ BENCHMARK(BM_WriteAllFields);
 
 static void BM_ReadInt32(benchmark::State& state) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kFixedSchema)> writer(buf);
+    WireWriter<decltype(kFixedSchema)> writer(kFixedSchema, buf);
     writer.set_int32(3, 12345);
 
-    auto reader = WireReader<decltype(kFixedSchema)>::from(buf);
+    auto reader = WireReader<decltype(kFixedSchema)>::from(kFixedSchema, buf);
     for (auto _ : state) {
         auto v = reader.field<3>().as_int32();
         benchmark::DoNotOptimize(v);
@@ -134,10 +134,10 @@ BENCHMARK(BM_ReadInt32);
 
 static void BM_ReadDouble(benchmark::State& state) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kFixedSchema)> writer(buf);
+    WireWriter<decltype(kFixedSchema)> writer(kFixedSchema, buf);
     writer.set_double(2, 99.95);
 
-    auto reader = WireReader<decltype(kFixedSchema)>::from(buf);
+    auto reader = WireReader<decltype(kFixedSchema)>::from(kFixedSchema, buf);
     for (auto _ : state) {
         auto v = reader.field<2>().as_double();
         benchmark::DoNotOptimize(v);
@@ -147,10 +147,10 @@ BENCHMARK(BM_ReadDouble);
 
 static void BM_ReadString32B(benchmark::State& state) {
     std::array<std::byte, 256> buf{};
-    WireWriter<decltype(kMixedSchema)> writer(buf);
+    WireWriter<decltype(kMixedSchema)> writer(kMixedSchema, buf);
     writer.set_string(1, std::string(32, 'x'));
 
-    auto reader = WireReader<decltype(kMixedSchema)>::from(buf);
+    auto reader = WireReader<decltype(kMixedSchema)>::from(kMixedSchema, buf);
     for (auto _ : state) {
         auto v = reader.field<1>().as_string();
         benchmark::DoNotOptimize(v);
@@ -160,12 +160,12 @@ BENCHMARK(BM_ReadString32B);
 
 static void BM_ReadAllFields(benchmark::State& state) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kAllTypesSchema)> writer(buf);
+    WireWriter<decltype(kAllTypesSchema)> writer(kAllTypesSchema, buf);
     writer.set_bool(1, true);
     writer.set_int64(5, -9999999999LL);
     writer.set_double(11, 2.718281828);
 
-    auto reader = WireReader<decltype(kAllTypesSchema)>::from(buf);
+    auto reader = WireReader<decltype(kAllTypesSchema)>::from(kAllTypesSchema, buf);
     for (auto _ : state) {
         auto b = reader.field<1>().as_bool();
         auto i = reader.field<5>().as_int64();
@@ -198,7 +198,7 @@ static void BM_RoundTripAllTypes(benchmark::State& state) {
 
     for (auto _ : state) {
         // Write
-        WireWriter<decltype(kAllTypesSchema)> writer(buf);
+        WireWriter<decltype(kAllTypesSchema)> writer(kAllTypesSchema, buf);
         writer.set_bool(1, true);
         writer.set_int8(2, -50);
         writer.set_int16(3, -10000);
@@ -212,7 +212,7 @@ static void BM_RoundTripAllTypes(benchmark::State& state) {
         writer.set_double(11, 2.718281828);
 
         // Read
-        auto reader = WireReader<decltype(kAllTypesSchema)>::from(buf);
+        auto reader = WireReader<decltype(kAllTypesSchema)>::from(kAllTypesSchema, buf);
         auto v1 = reader.field<1>().as_bool();
         auto v2 = reader.field<2>().as_int8();
         auto v3 = reader.field<3>().as_int16();
@@ -259,4 +259,3 @@ static void BM_MemcpyBaseline(benchmark::State& state) {
 }
 BENCHMARK(BM_MemcpyBaseline);
 
-BENCHMARK_MAIN();

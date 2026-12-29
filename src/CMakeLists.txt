@@ -34,11 +34,12 @@ target_include_directories(vortex PUBLIC
 )
 
 target_compile_features(vortex PUBLIC cxx_std_23)
+target_link_libraries(vortex PUBLIC Threads::Threads)
 
-# Link dependencies
-find_package(fmt CONFIG REQUIRED)
-find_package(spdlog CONFIG REQUIRED)
-target_link_libraries(vortex PUBLIC fmt::fmt spdlog::spdlog)
+# DNS SRV lookups use the resolver library on Linux/glibc.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(vortex PUBLIC resolv)
+endif()
 
 # Platform-specific
 if(VORTEX_USE_IO_URING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

@@ -1,6 +1,6 @@
 #include <vortex/io/uring_engine.h>
 
-#include <cassert>
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -9,27 +9,22 @@
 
 namespace vortex::io {
 
-// ==========================================================================
-// Construction / Destruction
-// ==========================================================================
-
-UringEngine::UringEngine(Config config) : config_(config) {}
+UringEngine::UringEngine(Config config) : config_(config) {
+    auto depth = config_.queue_depth > 0 ? static_cast<unsigned>(config_.queue_depth) : 256u;
+    (void)setup_ring(depth);
+}
 
 UringEngine::~UringEngine() {
-    if (sqe_array_) {
-        std::free(sqe_array_);
-        sqe_array_ = nullptr;
+    if (sqes_ != nullptr && sqes_ != MAP_FAILED) {
+        ::munmap(sqes_, sqe_bytes_);
+        sqes_ = nullptr;
     }
-    if (cq_ring_) {
-        auto cq_size = cq_ring_mask_ + 1;
-        auto cq_bytes = cq_size * sizeof(io_uring_cqe);
-        ::munmap(cq_ring_, cq_bytes);
+    if (cq_ring_ != nullptr && cq_ring_ != MAP_FAILED && cq_ring_ != sq_ring_) {
+        ::munmap(cq_ring_, cq_ring_bytes_);
         cq_ring_ = nullptr;
     }
-    if (sq_ring_) {
-        auto sq_size = sq_ring_entries_;
-        auto sq_bytes = sq_size * sizeof(io_uring_sqe) + sq_size * sizeof(unsigned);
-        ::munmap(sq_ring_, sq_bytes);
+    if (sq_ring_ != nullptr && sq_ring_ != MAP_FAILED) {
+        ::munmap(sq_ring_, sq_ring_bytes_);
         sq_ring_ = nullptr;
     }
     if (ring_fd_ >= 0) {
@@ -38,22 +33,17 @@ UringEngine::~UringEngine() {
     }
 }
 
-// ==========================================================================
-// Ring Setup
-// ==========================================================================
-
 auto UringEngine::setup_ring(unsigned entries) -> Error {
     io_uring_params params{};
     params.flags = 0;
 
     if (config_.sqpoll) {
         params.flags |= IORING_SETUP_SQPOLL;
-        params.sq_thread_idle = config_.sqpoll_idle_ms;
+        params.sq_thread_idle = static_cast<unsigned>(std::max(config_.sqpoll_idle_ms, 0));
     }
-
     if (config_.sqpoll_cpu_affinity) {
         params.flags |= IORING_SETUP_SQ_AFF;
-        params.sq_thread_cpu = config_.sqpoll_cpu;
+        params.sq_thread_cpu = static_cast<unsigned>(std::max(config_.sqpoll_cpu, 0));
     }
 
     ring_fd_ = sys_io_uring_setup(entries, &params);
@@ -61,142 +51,110 @@ auto UringEngine::setup_ring(unsigned entries) -> Error {
         return Error{Error::Code::kInternal, "io_uring_setup failed"};
     }
 
-    return mmap_rings(entries, params.sq_entries, params.cq_entries);
+    return mmap_rings(entries, params);
 }
 
-auto UringEngine::mmap_rings(unsigned entries, unsigned sq_entries,
-                               unsigned cq_entries) -> Error {
-    sq_ring_mask_ = sq_entries - 1;
-    cq_ring_mask_ = cq_entries - 1;
-    sq_ring_entries_ = sq_entries;
+auto UringEngine::mmap_rings(unsigned entries, io_uring_params& params) -> Error {
+    (void)entries;
+    sq_ring_entries_ = params.sq_entries;
 
-    // Map SQ ring: SQE array + indirection array
-    auto sq_ring_size = sq_entries * sizeof(io_uring_sqe);
-    auto sq_array_offset = sq_ring_size;
-    auto sq_ring_total = sq_ring_size + sq_entries * sizeof(unsigned);
+    sq_ring_bytes_ = params.sq_off.array + params.sq_entries * sizeof(unsigned);
+    cq_ring_bytes_ = params.cq_off.cqes + params.cq_entries * sizeof(io_uring_cqe);
+    if ((params.features & IORING_FEAT_SINGLE_MMAP) != 0) {
+        sq_ring_bytes_ = std::max(sq_ring_bytes_, cq_ring_bytes_);
+        cq_ring_bytes_ = sq_ring_bytes_;
+    }
 
-    auto* sq_ptr = ::mmap(nullptr, sq_ring_total, PROT_READ | PROT_WRITE,
-                           MAP_SHARED | MAP_POPULATE, ring_fd_,
-                           IORING_OFF_SQ_RING);
-    if (sq_ptr == MAP_FAILED) {
+    sq_ring_ = ::mmap(nullptr, sq_ring_bytes_, PROT_READ | PROT_WRITE,
+                      MAP_SHARED | MAP_POPULATE, ring_fd_, IORING_OFF_SQ_RING);
+    if (sq_ring_ == MAP_FAILED) {
+        sq_ring_ = nullptr;
         return Error{Error::Code::kInternal, "mmap SQ ring failed"};
     }
 
-    sq_ring_ = static_cast<io_uring_sqe*>(sq_ptr);
-    sq_array_ = reinterpret_cast<unsigned*>(static_cast<char*>(sq_ptr) + sq_array_offset);
-
-    // Allocate our own SQE array for pre-registration
-    sqe_size_ = sizeof(io_uring_sqe);  // Typically 64 bytes
-    sqe_array_ = static_cast<uint8_t*>(std::calloc(sq_entries, sqe_size_));
-    if (!sqe_array_) {
-        return Error{Error::Code::kResourceExhausted, "calloc SQE array failed"};
+    if ((params.features & IORING_FEAT_SINGLE_MMAP) != 0) {
+        cq_ring_ = sq_ring_;
+    } else {
+        cq_ring_ = ::mmap(nullptr, cq_ring_bytes_, PROT_READ | PROT_WRITE,
+                          MAP_SHARED | MAP_POPULATE, ring_fd_, IORING_OFF_CQ_RING);
+        if (cq_ring_ == MAP_FAILED) {
+            cq_ring_ = nullptr;
+            return Error{Error::Code::kInternal, "mmap CQ ring failed"};
+        }
     }
 
-    // Map CQ ring
-    auto cq_ring_size = cq_entries * sizeof(io_uring_cqe);
-    auto* cq_ptr = ::mmap(nullptr, cq_ring_size, PROT_READ | PROT_WRITE,
-                           MAP_SHARED | MAP_POPULATE, ring_fd_,
-                           IORING_OFF_CQ_RING);
-    if (cq_ptr == MAP_FAILED) {
-        return Error{Error::Code::kInternal, "mmap CQ ring failed"};
+    sqe_bytes_ = params.sq_entries * sizeof(io_uring_sqe);
+    sqes_ = static_cast<io_uring_sqe*>(
+        ::mmap(nullptr, sqe_bytes_, PROT_READ | PROT_WRITE,
+               MAP_SHARED | MAP_POPULATE, ring_fd_, IORING_OFF_SQES));
+    if (sqes_ == MAP_FAILED) {
+        sqes_ = nullptr;
+        return Error{Error::Code::kInternal, "mmap SQEs failed"};
     }
-    cq_ring_ = static_cast<io_uring_cqe*>(cq_ptr);
 
-    // Map SQ/CQ head/tail indices. These live in the same pages as the rings
-    // at known offsets. The kernel exposes them via io_uring_mmap offsets, but
-    // for simplicity we compute from the mmap'd ring pointers.
-    //
-    // In the real implementation, we'd use IORING_OFF_SQES to map the SQE array
-    // and IORING_OFF_SQ_RING / IORING_OFF_CQ_RING with the proper struct offsets.
-    //
-    // For this scaffold, we work with the ring pointers directly. The kernel
-    // keeps the head/tail immediately before the ring data in the mapped region.
-
-    // Compute head/tail pointers from the ring base
-    // SQ: head at offset 0, tail at offset 4 (uint32_t)
-    // CQ: head at offset 0, tail at offset 4 (uint32_t)
-    sq_head_ = reinterpret_cast<unsigned*>(sq_ptr);
-    sq_tail_ = sq_head_ + 1;
-    cq_head_ = reinterpret_cast<unsigned*>(cq_ptr);
-    cq_tail_ = cq_head_ + 1;
-
+    auto* sq = static_cast<char*>(sq_ring_);
+    auto* cq = static_cast<char*>(cq_ring_);
+    sq_head_ = reinterpret_cast<unsigned*>(sq + params.sq_off.head);
+    sq_tail_ = reinterpret_cast<unsigned*>(sq + params.sq_off.tail);
+    sq_mask_ = reinterpret_cast<unsigned*>(sq + params.sq_off.ring_mask);
+    sq_array_ = reinterpret_cast<unsigned*>(sq + params.sq_off.array);
+    cq_head_ = reinterpret_cast<unsigned*>(cq + params.cq_off.head);
+    cq_tail_ = reinterpret_cast<unsigned*>(cq + params.cq_off.tail);
+    cq_mask_ = reinterpret_cast<unsigned*>(cq + params.cq_off.ring_mask);
+    cqes_ = reinterpret_cast<io_uring_cqe*>(cq + params.cq_off.cqes);
     return Error{};
 }
-
-auto UringEngine::register_files() -> Error {
-    // Pre-register commonly used file descriptors for faster I/O.
-    // IORING_REGISTER_FILES allows the kernel to skip fget() on each I/O.
-    // Phase 1: skip for simplicity; add in Phase 5 optimization pass.
-    return Error{};
-}
-
-// ==========================================================================
-// Submission path
-// ==========================================================================
 
 auto UringEngine::get_sqe() -> io_uring_sqe* {
-    // Check if the submission queue is full
+    if (ring_fd_ < 0 || sqes_ == nullptr) return nullptr;
+
     auto tail = *sq_tail_;
     auto head = __atomic_load_n(sq_head_, __ATOMIC_ACQUIRE);
-    auto next = tail + 1;
-
-    if (next - head > sq_ring_entries_) {
-        return nullptr;  // Queue full
+    if (tail - head >= sq_ring_entries_) {
+        return nullptr;
     }
 
-    // Get the SQE at the current tail position
-    auto* sqe = &sq_ring_[tail & sq_ring_mask_];
+    auto index = tail & *sq_mask_;
+    auto* sqe = &sqes_[index];
     std::memset(sqe, 0, sizeof(io_uring_sqe));
-
-    // Fill the indirection array
-    sq_array_[tail & sq_ring_mask_] = tail & sq_ring_mask_;
-
-    // Advance our tail — the kernel reads sq_tail_ to know what we've submitted
-    __atomic_store_n(sq_tail_, next, __ATOMIC_RELEASE);
-
+    sq_array_[index] = index;
+    __atomic_store_n(sq_tail_, tail + 1, __ATOMIC_RELEASE);
     return sqe;
 }
 
 void UringEngine::submit() {
-    // Tell the kernel there are new SQEs.
-    // With SQPOLL, the kernel thread picks them up automatically.
-    // Without SQPOLL, we need io_uring_enter to notify.
+    if (ring_fd_ < 0) return;
     if (!config_.sqpoll) {
         auto tail = *sq_tail_;
         auto head = __atomic_load_n(sq_head_, __ATOMIC_ACQUIRE);
         auto to_submit = tail - head;
         if (to_submit > 0) {
-            sys_io_uring_enter(ring_fd_, to_submit, 0, IORING_ENTER_GETEVENTS);
+            sys_io_uring_enter(ring_fd_, to_submit, 0, 0);
         }
     }
 }
 
-auto UringEngine::submit_read(int fd, void* buf, size_t len,
-                               void* user_data) -> Error {
+auto UringEngine::submit_read(int fd, void* buf, size_t len, void* user_data) -> Error {
     auto* sqe = get_sqe();
-    if (!sqe) {
+    if (sqe == nullptr) {
         return Error{Error::Code::kResourceExhausted, "submission queue full"};
     }
 
     sqe->opcode = IORING_OP_READ;
     sqe->fd = fd;
-    sqe->off = 0;  // Read from current file position (or use pread)
+    sqe->off = 0;
     sqe->addr = reinterpret_cast<uint64_t>(buf);
     sqe->len = static_cast<unsigned>(len);
     sqe->user_data = reinterpret_cast<uint64_t>(user_data);
-
-    // Use fixed file table if registered
-    // sqe->flags |= IOSQE_FIXED_FILE;
 
     pending_.fetch_add(1, std::memory_order_release);
     submit();
     return Error{};
 }
 
-auto UringEngine::submit_write(int fd, const void* buf, size_t len,
-                                void* user_data) -> Error {
+auto UringEngine::submit_write(int fd, const void* buf, size_t len, void* user_data) -> Error {
     auto* sqe = get_sqe();
-    if (!sqe) {
+    if (sqe == nullptr) {
         return Error{Error::Code::kResourceExhausted, "submission queue full"};
     }
 
@@ -212,19 +170,12 @@ auto UringEngine::submit_write(int fd, const void* buf, size_t len,
     return Error{};
 }
 
-// ==========================================================================
-// Completion path
-// ==========================================================================
-
 auto UringEngine::peek_cqe() -> io_uring_cqe* {
+    if (cqes_ == nullptr) return nullptr;
     auto head = __atomic_load_n(cq_head_, __ATOMIC_ACQUIRE);
     auto tail = __atomic_load_n(cq_tail_, __ATOMIC_ACQUIRE);
-
-    if (head == tail) {
-        return nullptr;  // No completions available
-    }
-
-    return &cq_ring_[head & cq_ring_mask_];
+    if (head == tail) return nullptr;
+    return &cqes_[head & *cq_mask_];
 }
 
 void UringEngine::consume_cqes(unsigned count) {
@@ -235,36 +186,41 @@ void UringEngine::consume_cqes(unsigned count) {
 auto UringEngine::wait_completions(std::span<IoCompletion> out,
                                     int min_completions,
                                     int timeout_ms) -> int {
+    if (ring_fd_ < 0) return -1;
+
     int completed = 0;
     int waited = 0;
 
-    while (completed < min_completions) {
-        // Try non-blocking first
+    while (completed < min_completions || (min_completions == 0 && completed == 0)) {
         auto* cqe = peek_cqe();
-        if (cqe) {
-            // Process as many completions as are available
-            while (cqe && completed < static_cast<int>(out.size())) {
-                out[completed].fd = -1;  // fd not stored in CQE directly
-                out[completed].result = cqe->res;
-                out[completed].user_data = reinterpret_cast<void*>(cqe->user_data);
-                out[completed].bytes_transferred = cqe->res > 0 ? cqe->res : 0;
+        if (cqe != nullptr) {
+            while (cqe != nullptr && static_cast<size_t>(completed) < out.size()) {
+                auto slot = static_cast<size_t>(completed);
+                out[slot].fd = -1;
+                out[slot].result = cqe->res;
+                out[slot].user_data = reinterpret_cast<void*>(cqe->user_data);
+                out[slot].bytes_transferred =
+                    cqe->res > 0 ? static_cast<size_t>(cqe->res) : 0;
                 completed++;
+                consume_cqes(1);
+                pending_.fetch_sub(1, std::memory_order_release);
                 cqe = peek_cqe();
             }
-            consume_cqes(completed);
-            pending_.fetch_sub(completed, std::memory_order_release);
             return completed;
         }
 
-        // No completions — enter kernel to wait
-        unsigned flags = 0;
+        if (min_completions == 0) {
+            return 0;
+        }
+        if (timeout_ms == 0) {
+            return completed;
+        }
         if (timeout_ms > 0) {
-            waited += 10;  // approximate
+            waited += 10;
             if (waited >= timeout_ms) break;
         }
 
-        auto ret = sys_io_uring_enter(ring_fd_, 0, 1,
-                                       IORING_ENTER_GETEVENTS);
+        auto ret = sys_io_uring_enter(ring_fd_, 0, 1, IORING_ENTER_GETEVENTS);
         if (ret < 0 && ret != -EINTR && ret != -ETIME) {
             return -1;
         }
@@ -277,26 +233,13 @@ auto UringEngine::pending_count() const noexcept -> size_t {
     return pending_.load(std::memory_order_acquire);
 }
 
-auto UringEngine::map_sqe_result_to_error(int res) const -> Error {
-    if (res >= 0) return Error{};
-    switch (-res) {
-        case EAGAIN:    return Error{Error::Code::kUnavailable, "EAGAIN"};
-        case EINVAL:    return Error{Error::Code::kInvalidArgument, "EINVAL"};
-        case ENOMEM:    return Error{Error::Code::kResourceExhausted, "ENOMEM"};
-        case ENOSPC:    return Error{Error::Code::kResourceExhausted, "ENOSPC"};
-        case ECANCELED: return Error{Error::Code::kDeadlineExceeded, "ECANCELED"};
-        default:        return Error{Error::Code::kUnknown, "I/O error"};
-    }
-}
-
 }  // namespace vortex::io
 
-#else  // !VORTEX_USE_IO_URING
+#else
 
-// Stub implementation when io_uring is not available
 namespace vortex::io {
 
-UringEngine::UringEngine(Config) {}
+UringEngine::UringEngine(Config config) : config_(config) {}
 UringEngine::~UringEngine() = default;
 
 auto UringEngine::submit_read(int, void*, size_t, void*) -> Error {
@@ -307,21 +250,7 @@ auto UringEngine::submit_write(int, const void*, size_t, void*) -> Error {
 }
 auto UringEngine::wait_completions(std::span<IoCompletion>, int, int) -> int { return 0; }
 auto UringEngine::pending_count() const noexcept -> size_t { return 0; }
-auto UringEngine::setup_ring(unsigned) -> Error {
-    return Error{Error::Code::kUnavailable, "io_uring not compiled in"};
-}
-auto UringEngine::mmap_rings(unsigned, unsigned, unsigned) -> Error {
-    return Error{Error::Code::kUnavailable, "io_uring not compiled in"};
-}
-auto UringEngine::register_files() -> Error {
-    return Error{Error::Code::kUnavailable, "io_uring not compiled in"};
-}
-auto UringEngine::get_sqe() -> io_uring_sqe* { return nullptr; }
-void UringEngine::submit() {}
-auto UringEngine::peek_cqe() -> io_uring_cqe* { return nullptr; }
-void UringEngine::consume_cqes(unsigned) {}
-auto UringEngine::map_sqe_result_to_error(int) const -> Error { return Error{}; }
 
 }  // namespace vortex::io
 
-#endif  // VORTEX_USE_IO_URING
+#endif

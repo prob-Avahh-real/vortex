@@ -1,8 +1,9 @@
 #include <vortex/transport/frame.h>
 
-#include <cassert>
-#include <cstring>
 #include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <cstring>
 
 namespace vortex::transport {
 
@@ -14,16 +15,17 @@ auto FrameHeader::parse(std::span<const std::byte, kFrameHeaderSize> wire) -> Fr
     FrameHeader h{};
 
     // Length: 24 bits, big-endian
-    h.length = (static_cast<uint32_t>(wire[0]) << 16) |
-               (static_cast<uint32_t>(wire[1]) << 8) |
-               static_cast<uint32_t>(wire[2]);
+    h.length = ((static_cast<uint32_t>(wire[0]) << 16) |
+                (static_cast<uint32_t>(wire[1]) << 8) |
+                static_cast<uint32_t>(wire[2])) & 0xFFFFFFu;
 
     h.type = static_cast<uint8_t>(wire[3]);
     h.flags = static_cast<uint8_t>(wire[4]);
 
     // Stream ID: 16 bits, big-endian
-    h.stream_id = (static_cast<uint16_t>(wire[5]) << 8) |
-                  static_cast<uint16_t>(wire[6]);
+    h.stream_id = static_cast<uint16_t>(
+        (static_cast<uint16_t>(wire[5]) << 8) |
+        static_cast<uint16_t>(wire[6]));
 
     return h;
 }
@@ -77,7 +79,7 @@ auto FrameBuilder::build_data(uint16_t stream_id, std::span<const std::byte> dat
                                bool end_stream, uint8_t flags)
     -> buffer::RefCountedBuffer {
     FrameHeader h{};
-    h.length = static_cast<uint32_t>(data.size());
+    h.length = static_cast<uint32_t>(data.size()) & 0xFFFFFFu;
     h.type = static_cast<uint8_t>(FrameType::kData);
     h.flags = flags;
     if (end_stream) {
@@ -97,7 +99,7 @@ auto FrameBuilder::build_headers(uint16_t stream_id, std::span<const std::byte> 
                                   bool end_headers, bool end_stream)
     -> buffer::RefCountedBuffer {
     FrameHeader h{};
-    h.length = static_cast<uint32_t>(headers.size());
+    h.length = static_cast<uint32_t>(headers.size()) & 0xFFFFFFu;
     h.type = static_cast<uint8_t>(FrameType::kHeaders);
     h.flags = 0;
     if (end_headers) h.flags |= FrameFlags::kEndHeaders;
@@ -127,7 +129,7 @@ auto FrameBuilder::build_window_update(uint16_t stream_id, uint32_t increment)
 auto FrameBuilder::build_settings(std::span<const std::byte> settings_payload, bool ack)
     -> buffer::RefCountedBuffer {
     FrameHeader h{};
-    h.length = static_cast<uint32_t>(settings_payload.size());
+    h.length = static_cast<uint32_t>(settings_payload.size()) & 0xFFFFFFu;
     h.type = static_cast<uint8_t>(FrameType::kSettings);
     h.flags = ack ? FrameFlags::kAck : 0;
     h.stream_id = kConnectionStreamId;
@@ -198,7 +200,7 @@ void FrameParser::feed(std::span<const std::byte> data) {
         return;
     }
 
-    try_parse_header();
+    (void)try_parse_header();
 }
 
 void FrameParser::reset() {
@@ -206,6 +208,7 @@ void FrameParser::reset() {
     buffer_.clear();
     bytes_needed_ = kFrameHeaderSize;
     payload_offset_ = 0;
+    frame_delivered_ = false;
     current_header_ = FrameHeader{};
     current_frame_ = Frame{};
 }
@@ -250,6 +253,7 @@ auto FrameParser::try_parse_header() -> bool {
             current_header_.length);
 
         state_ = State::kHaveFrame;
+        frame_delivered_ = false;
         return true;
     }
 
@@ -257,18 +261,27 @@ auto FrameParser::try_parse_header() -> bool {
 }
 
 auto FrameParser::next_frame() -> const Frame* {
-    if (state_ == State::kHaveFrame) {
-        return &current_frame_;
+    if (state_ == State::kHaveFrame && frame_delivered_) {
+        if (bytes_needed_ <= buffer_.size()) {
+            buffer_.erase(buffer_.begin(),
+                          buffer_.begin() + static_cast<std::ptrdiff_t>(bytes_needed_));
+        } else {
+            buffer_.clear();
+        }
+        state_ = State::kNeedHeader;
+        bytes_needed_ = kFrameHeaderSize;
+        payload_offset_ = 0;
+        frame_delivered_ = false;
+        current_header_ = FrameHeader{};
+        current_frame_ = Frame{};
     }
 
-    // Try to complete the current frame
-    if (state_ == State::kNeedHeader && buffer_.size() >= kFrameHeaderSize) {
-        try_parse_header();
-    } else if (state_ == State::kNeedPayload && buffer_.size() >= bytes_needed_) {
-        try_parse_header();
+    if (state_ != State::kHaveFrame && buffer_.size() >= kFrameHeaderSize) {
+        (void)try_parse_header();
     }
 
     if (state_ == State::kHaveFrame) {
+        frame_delivered_ = true;
         return &current_frame_;
     }
 
@@ -329,7 +342,7 @@ auto FrameValidator::validate_context(const Frame& frame,
     if (err) return err;
 
     auto ft = frame.frame_type();
-    auto sid = frame.header.stream_id;
+    (void)frame.header.stream_id;
 
     // Stream-level frames require the stream to be open
     switch (ft) {

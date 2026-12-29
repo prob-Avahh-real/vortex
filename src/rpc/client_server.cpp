@@ -1,9 +1,11 @@
 #include <vortex/rpc/client_server.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstring>
 #include <iostream>
+#include <mutex>
 #include <thread>
 
 #include <arpa/inet.h>
@@ -62,22 +64,21 @@ auto RpcClient::set_resolver_backend(std::unique_ptr<NameResolverBackend> backen
 }
 
 auto RpcClient::start() -> Error {
-    // Set up resolver
     if (resolver_) {
-        // If no backend set, use static list
-        if (static_endpoints_.empty()) {
-            return Error{Error::Code::kInvalidArgument, "no endpoints configured"};
+        if (!static_endpoints_.empty()) {
+            std::vector<ResolvedEndpoint> eps;
+            for (auto& addr : static_endpoints_) {
+                eps.push_back({addr, 1.0, addr});
+            }
+            resolver_->set_backend(std::make_unique<StaticListBackend>(eps));
         }
-
-        std::vector<ResolvedEndpoint> eps;
-        for (auto& addr : static_endpoints_) {
-            eps.push_back({addr, 1.0, addr});
-        }
-        resolver_->set_backend(std::make_unique<StaticListBackend>(eps));
     }
 
     // Resolve endpoints
     auto resolved = resolver_->resolve();
+    if (resolved.empty()) {
+        return Error{Error::Code::kInvalidArgument, "no endpoints configured"};
+    }
 
     // Set up load balancer
     std::vector<Endpoint> lb_endpoints;
@@ -93,7 +94,7 @@ auto RpcClient::start() -> Error {
     for (auto& re : resolved) {
         ChannelConfig cc;
         cc.target = re.address;
-        cc.port = 0;  // Will be parsed from address
+        cc.port = 0;  // Parsed from "host:port" when present
         cc.max_retries = config_.max_retries;
         cc.request_timeout = config_.request_timeout;
 
@@ -158,13 +159,14 @@ auto RpcClient::call(std::string_view method,
         return std::unexpected(Error{Error::Code::kUnavailable, "no endpoint available"});
     }
 
-    // Find the channel for this endpoint
     Channel* channel = nullptr;
-    for (auto& ch : channels_) {
-        // Simplified: use the first ready channel
-        if (ch->is_ready()) {
-            channel = ch.get();
-            break;
+    {
+        std::lock_guard lock(mutex_);
+        for (auto& ch : channels_) {
+            if (ch->is_ready()) {
+                channel = ch.get();
+                break;
+            }
         }
     }
 
@@ -262,6 +264,14 @@ auto RpcServer::start() -> Error {
         return Error{Error::Code::kInternal, "bind failed"};
     }
 
+    sockaddr_in bound{};
+    socklen_t bound_len = sizeof(bound);
+    if (::getsockname(listen_fd_, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0) {
+        bound_port_ = ntohs(bound.sin_port);
+    } else {
+        bound_port_ = config_.port;
+    }
+
     if (::listen(listen_fd_, SOMAXCONN) < 0) {
         return Error{Error::Code::kInternal, "listen failed"};
     }
@@ -280,7 +290,7 @@ auto RpcServer::start() -> Error {
     }
 
     std::cout << "vortex: RPC server listening on " << config_.bind_address
-              << ":" << config_.port << " (" << n_threads << " I/O threads)\n";
+              << ":" << bound_port_ << " (" << n_threads << " I/O threads)\n";
 
     return Error{};
 }
@@ -345,41 +355,93 @@ auto RpcServer::handle_connection(int client_fd) -> void {
     ::setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof(optval));
     ::setsockopt(client_fd, IPPROTO_TCP, TCP_QUICKACK, &optval, sizeof(optval));
 
-    // Simple frame-based request/response for Phase 4
-    // In production, this would use FrameParser + Connection for full protocol
-    std::array<std::byte, 65536> recv_buf{};
-    auto n = ::read(client_fd, recv_buf.data(), recv_buf.size());
+    auto read_exact = [&](std::byte* dst, size_t len) -> bool {
+        size_t got = 0;
+        while (got < len) {
+            auto n = ::read(client_fd, dst + got, len - got);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(50));
+                    if (!running_.load(std::memory_order_acquire)) return false;
+                    continue;
+                }
+                return false;
+            }
+            if (n == 0) return false;
+            got += static_cast<size_t>(n);
+        }
+        return true;
+    };
 
-    if (n <= 0) return;  // Connection closed or error
+    auto write_exact = [&](const std::byte* src, size_t len) -> bool {
+        size_t written = 0;
+        while (written < len) {
+            auto n = ::write(client_fd, src + written, len - written);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    std::this_thread::yield();
+                    continue;
+                }
+                return false;
+            }
+            if (n == 0) return false;
+            written += static_cast<size_t>(n);
+        }
+        return true;
+    };
 
-    auto start = std::chrono::steady_clock::now();
-    metric_requests_->inc();
+    while (running_.load(std::memory_order_acquire)) {
+        std::array<std::byte, 6> header{};
+        if (!read_exact(header.data(), header.size())) {
+            return;
+        }
 
-    // Parse: first 2 bytes = method_id (big-endian), rest = payload
-    uint16_t method_id = 0;
-    if (n >= 2) {
-        method_id = static_cast<uint16_t>(
-            (static_cast<uint16_t>(recv_buf[0]) << 8) |
-            static_cast<uint16_t>(recv_buf[1]));
+        uint16_t method_id = static_cast<uint16_t>(
+            (static_cast<unsigned>(header[0]) << 8) |
+            static_cast<unsigned>(header[1]));
+        uint32_t payload_len =
+            (static_cast<uint32_t>(header[2]) << 24) |
+            (static_cast<uint32_t>(header[3]) << 16) |
+            (static_cast<uint32_t>(header[4]) << 8) |
+            static_cast<uint32_t>(header[5]);
+        if (payload_len > 16 * 1024 * 1024) {
+            metric_failures_->inc();
+            return;
+        }
+
+        std::vector<std::byte> request(payload_len);
+        if (payload_len > 0 && !read_exact(request.data(), request.size())) {
+            metric_failures_->inc();
+            return;
+        }
+
+        auto start = std::chrono::steady_clock::now();
+        metric_requests_->inc();
+
+        auto response = handler_(method_id, request);
+
+        std::array<std::byte, 6> response_header{};
+        response_header[0] = static_cast<std::byte>((method_id >> 8) & 0xFF);
+        response_header[1] = static_cast<std::byte>(method_id & 0xFF);
+        auto resp_len = static_cast<uint32_t>(response.size());
+        response_header[2] = static_cast<std::byte>((resp_len >> 24) & 0xFF);
+        response_header[3] = static_cast<std::byte>((resp_len >> 16) & 0xFF);
+        response_header[4] = static_cast<std::byte>((resp_len >> 8) & 0xFF);
+        response_header[5] = static_cast<std::byte>(resp_len & 0xFF);
+
+        if (!write_exact(response_header.data(), response_header.size()) ||
+            (!response.empty() && !write_exact(response.data(), response.size()))) {
+            metric_failures_->inc();
+            return;
+        }
+
+        auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - start);
+        metric_latency_->observe(
+            static_cast<double>(elapsed.count()) / 1'000'000.0);
     }
-
-    std::span<const std::byte> request_payload(recv_buf.data() + 2, n - 2);
-
-    // Dispatch to handler
-    auto response = handler_(method_id, request_payload);
-
-    // Send response: first 2 bytes = method_id echo, rest = payload
-    std::vector<std::byte> response_frame;
-    response_frame.push_back(static_cast<std::byte>((method_id >> 8) & 0xFF));
-    response_frame.push_back(static_cast<std::byte>(method_id & 0xFF));
-    response_frame.insert(response_frame.end(), response.begin(), response.end());
-
-    ::write(client_fd, response_frame.data(), response_frame.size());
-
-    auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::steady_clock::now() - start);
-    metric_latency_->observe(
-        static_cast<double>(elapsed.count()) / 1'000'000.0);
 }
 
 auto RpcServer::metrics_text() const -> std::string {

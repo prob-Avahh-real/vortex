@@ -34,7 +34,7 @@ TEST(StreamFlowControl, ReceiveWindowDecrements) {
 
 TEST(StreamFlowControl, ReceiveWindowUpdate) {
     vortex::transport::StreamFlowControl fc(1024);
-    fc.on_data_received(1024);
+    (void)fc.on_data_received(1024);
 
     fc.send_window_update(1024);
     auto remaining = fc.on_data_received(512);

@@ -1,5 +1,8 @@
 #include <benchmark/benchmark.h>
+#include <vortex/transport/connection.h>
 #include <vortex/transport/frame.h>
+
+#include <array>
 
 using namespace vortex::transport;
 
@@ -88,7 +91,7 @@ static void BM_FrameParser_CompleteFrames(benchmark::State& state) {
     std::vector<std::byte> all_data;
     std::array<std::byte, 16> payload{};
     for (int i = 0; i < 100; ++i) {
-        auto buf = FrameBuilder::build_data(i, payload);
+        auto buf = FrameBuilder::build_data(static_cast<uint16_t>(i), payload);
         all_data.insert(all_data.end(), buf.data(), buf.data() + buf.size());
     }
 
@@ -151,4 +154,3 @@ static void BM_Settings_Decode(benchmark::State& state) {
 }
 BENCHMARK(BM_Settings_Decode);
 
-BENCHMARK_MAIN();

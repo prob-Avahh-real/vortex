@@ -1,6 +1,7 @@
 #include <vortex/transport/connection.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstring>
 #include <iostream>
@@ -88,8 +89,8 @@ auto Settings::decode(std::span<const std::byte> payload) -> Settings {
 
     for (size_t i = 0; i < payload.size(); i += 6) {
         auto key = static_cast<uint16_t>(
-            (static_cast<uint16_t>(payload[i]) << 8) |
-            static_cast<uint16_t>(payload[i + 1]));
+            static_cast<uint16_t>((static_cast<uint16_t>(payload[i]) << 8) |
+                                  static_cast<uint16_t>(payload[i + 1])));
         auto value = static_cast<uint32_t>(
             (static_cast<uint32_t>(payload[i + 2]) << 24) |
             (static_cast<uint32_t>(payload[i + 3]) << 16) |
@@ -178,7 +179,7 @@ auto Connection::shutdown(bool graceful) -> Error {
         auto last_id = multiplexer_->active_stream_count() > 0
             ? static_cast<uint16_t>(multiplexer_->active_stream_count() - 1)
             : uint16_t{0};
-        send_goaway(last_id, ConnectionError::kNone);
+        (void)send_goaway(last_id, ConnectionError::kNone);
 
         // In a real implementation, we'd wait for in-flight streams to drain.
         // For now, close immediately after GOAWAY.
@@ -380,7 +381,7 @@ auto Connection::process_frame(const Frame& frame) -> Error {
         case FrameType::kData: {
             auto* fc = multiplexer_->flow_control(frame.header.stream_id);
             if (fc) {
-                fc->on_data_received(frame.payload.size());
+                (void)fc->on_data_received(frame.payload.size());
             }
             handler_.on_data_frame(frame.header.stream_id, frame);
             break;
@@ -415,7 +416,7 @@ auto Connection::process_frame(const Frame& frame) -> Error {
                 peer_settings_received_ = true;
 
                 // Send ACK
-                send_settings({}, true);  // Empty payload = ACK
+                (void)send_settings({}, true);  // Empty payload = ACK
             }
             break;
         }
@@ -426,7 +427,7 @@ auto Connection::process_frame(const Frame& frame) -> Error {
             }
             if (!frame.header.has_flag(FrameFlags::kAck)) {
                 // Not an ACK — reply with PING+ACK
-                send_ping(std::span<const std::byte, 8>(opaque), true);
+                (void)send_ping(std::span<const std::byte, 8>(opaque), true);
             }
             handler_.on_ping(std::span<const std::byte, 8>(opaque));
             break;
@@ -436,8 +437,9 @@ auto Connection::process_frame(const Frame& frame) -> Error {
             uint16_t last_id = 0;
             ConnectionError ce = ConnectionError::kNone;
             if (frame.payload.size() >= 8) {
-                last_id = (static_cast<uint16_t>(frame.payload[2]) << 8) |
-                          static_cast<uint16_t>(frame.payload[3]);
+                last_id = static_cast<uint16_t>(
+                    (static_cast<uint16_t>(frame.payload[2]) << 8) |
+                    static_cast<uint16_t>(frame.payload[3]));
                 auto ec = static_cast<uint8_t>(frame.payload[7]);
                 ce = static_cast<ConnectionError>(ec);
             }

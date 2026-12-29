@@ -10,27 +10,19 @@
 #include <vector>
 
 #include <vortex/io/engine.h>
+#include <vortex/io/mpmc_queue.h>
 
 namespace vortex::io {
 
-// ==========================================================================
-// Coroutine Scheduler — per-worker-thread async task scheduler
-// ==========================================================================
-
 // A unit of work that the scheduler can execute.
 using TaskFunc = std::function<void()>;
-
-// Forward declaration for work-stealing queue.
-namespace detail {
-class WorkStealingQueue;
-}
 
 class Scheduler {
 public:
     struct Config {
         int num_workers = 0;  // 0 = num CPU cores
         int cpu_affinity_base = 0;  // Starting CPU to pin workers
-        EngineType engine_type = EngineType::kIoUring;
+        EngineType engine_type = EngineType::kEpoll;
     };
 
     explicit Scheduler(Config config);
@@ -39,35 +31,38 @@ public:
     Scheduler(const Scheduler&) = delete;
     Scheduler& operator=(const Scheduler&) = delete;
 
-    // Start all worker threads and begin processing.
     auto start() -> Error;
-
-    // Graceful shutdown — drain all pending tasks, then join workers.
     auto shutdown() -> Error;
 
-    // Submit a task to this worker's local queue (caller must be on worker thread).
     void schedule_local(TaskFunc task);
-
-    // Submit a task to the global queue (thread-safe, any caller).
     void schedule_remote(TaskFunc task);
 
-    // Get the I/O engine for the current worker thread.
-    // Must be called from within a worker thread.
     [[nodiscard]] auto engine() -> IEngine&;
 
 private:
+    struct ScheduledTask {
+        void (*func)(void*);
+        void* arg;
+    };
+
+    using LocalQueue = detail::WorkStealingQueue<ScheduledTask, 256>;
+    using GlobalQueue = detail::MPMCQueue<ScheduledTask, 1024>;
+
     struct Worker {
-        int id;
+        int id = 0;
         std::thread thread;
         std::unique_ptr<IEngine> engine;
-        std::unique_ptr<detail::WorkStealingQueue> local_queue;
+        std::unique_ptr<LocalQueue> local_queue;
+        std::atomic<bool> running{false};
     };
 
     void worker_loop(Worker& w);
+    void set_cpu_affinity(int worker_id);
+    static void run_task(void* arg);
 
     Config config_;
-    std::vector<Worker> workers_;
-    std::unique_ptr<detail::WorkStealingQueue> global_queue_;
+    std::vector<std::unique_ptr<Worker>> workers_;
+    std::unique_ptr<GlobalQueue> global_queue_;
     std::atomic<bool> running_{false};
 };
 

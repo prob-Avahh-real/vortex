@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -95,12 +96,12 @@ private:
     auto get_connection() -> PooledConnection*;
     auto compute_backoff(int attempt) const -> std::chrono::milliseconds;
     auto record_latency(std::chrono::microseconds latency) -> void;
-    auto record_result(bool success) -> void;
+    void close_locked();
 
     ChannelConfig config_;
     std::vector<std::unique_ptr<PooledConnection>> connections_;
-    std::mutex mutex_;
-    std::mt19937 rng_;
+    mutable std::mutex mutex_;
+    mutable std::mt19937 rng_;
 
     CircuitBreaker::Config cb_config_;
     std::unique_ptr<CircuitBreaker> circuit_breaker_;

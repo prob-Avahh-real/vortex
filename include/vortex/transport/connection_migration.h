@@ -4,6 +4,7 @@
 #include <deque>
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include <vortex/buffer/ref_counted_buffer.h>
@@ -84,6 +85,7 @@ private:
 
     Config config_;
     std::vector<std::unique_ptr<StreamBuffer>> streams_;
+    std::vector<std::vector<std::byte>> drain_storage_;
     size_t total_buffered_ = 0;
 };
 
@@ -110,10 +112,10 @@ private:
     struct StreamState {
         uint64_t last_sequence = 0;
         uint64_t migration_count = 0;
+        bool seen = false;
     };
 
-    // Simple hash map for stream dedup state
-    std::vector<std::unique_ptr<StreamState>> streams_;
+    std::unordered_map<uint16_t, StreamState> streams_;
 };
 
 // ==========================================================================

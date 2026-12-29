@@ -68,7 +68,7 @@ private:
     size_t pos_ = 0;
     int line_ = 1;
     int col_ = 1;
-    Token peeked_{TokenKind::kEof};
+    Token peeked_{TokenKind::kEof, {}, 0, 0, 0};
     bool has_peeked_ = false;
 };
 
@@ -114,8 +114,8 @@ private:
     [[nodiscard]] auto parse_type_ref() -> std::optional<FieldTypeRef>;
 
     // --- Helpers ---
-    [[nodiscard]] auto expect(TokenKind kind) -> bool;
-    [[nodiscard]] auto expect_keyword(std::string_view kw) -> bool;
+    auto expect(TokenKind kind) -> bool;
+    auto expect_keyword(std::string_view kw) -> bool;
     [[nodiscard]] auto consume(TokenKind kind) -> bool;
     [[nodiscard]] auto consume_keyword(std::string_view kw) -> bool;
     [[nodiscard]] auto current() -> Token;
@@ -123,7 +123,7 @@ private:
     auto error(const std::string& msg) -> void;
 
     Tokenizer tokenizer_;
-    Token current_token_{TokenKind::kEof};
+    Token current_token_{TokenKind::kEof, {}, 0, 0, 0};
     std::vector<std::string> errors_;
     FileAst file_;
 };

@@ -59,7 +59,7 @@ private:
 
     // Next stream ID to assign (even = client-initiated, odd = server-initiated,
     // matching HTTP/2 convention).
-    std::atomic<uint16_t> next_stream_id_{0};
+    std::atomic<uint16_t> next_stream_id_{2};
 };
 
 }  // namespace vortex::transport
