@@ -1,9 +1,12 @@
 #include <vortex/rpc/client_server.h>
 #include <vortex/metrics/metrics.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <print>
 #include <string>
 #include <thread>
 
@@ -39,7 +42,7 @@ static auto run_server() -> int {
     RpcServer::Config cfg;
     cfg.bind_address = "0.0.0.0";
     cfg.port = kEchoPort;
-    cfg.io_threads = std::thread::hardware_concurrency();
+    cfg.io_threads = static_cast<int>(std::thread::hardware_concurrency());
 
     RpcServer server(cfg);
 
@@ -140,7 +143,7 @@ static auto run_client(int num_requests = 10) -> int {
 // ==========================================================================
 
 static auto run_benchmark(int num_requests) -> int {
-    fmt::println("Vortex Echo Benchmark — {} requests", num_requests);
+    std::println("Vortex Echo Benchmark — {} requests", num_requests);
 
     RpcClient::Config cfg;
     cfg.service_name = "echo-bench";
@@ -160,17 +163,17 @@ static auto run_benchmark(int num_requests) -> int {
     std::cout << "Warming up...\n";
     std::vector<std::byte> warmup_req(64);
     for (int i = 0; i < 100; ++i) {
-        client.call("Echo", warmup_req, std::chrono::milliseconds(1000));
+        (void)client.call("Echo", warmup_req, std::chrono::milliseconds(1000));
     }
 
     // Benchmark
     std::cout << "Benchmarking...\n";
     std::vector<double> latencies;
-    latencies.reserve(num_requests);
+    latencies.reserve(static_cast<size_t>(num_requests));
 
     std::vector<std::byte> request(64);
     for (int i = 0; i < 64; ++i) {
-        request[i] = static_cast<std::byte>(i % 256);
+        request[static_cast<size_t>(i)] = static_cast<std::byte>(i % 256);
     }
 
     auto bench_start = std::chrono::steady_clock::now();
@@ -188,30 +191,31 @@ static auto run_benchmark(int num_requests) -> int {
     }
 
     auto bench_end = std::chrono::steady_clock::now();
-    auto total_s = std::chrono::duration_cast<std::chrono::milliseconds>(bench_end - bench_start).count() / 1000.0;
+    auto total_s = static_cast<double>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(bench_end - bench_start).count()) / 1000.0;
 
     // Sort for percentile calculation
     std::sort(latencies.begin(), latencies.end());
 
     auto percentile = [&](double p) -> double {
-        auto idx = static_cast<size_t>(p * latencies.size());
+        auto idx = static_cast<size_t>(p * static_cast<double>(latencies.size()));
         if (idx >= latencies.size()) idx = latencies.size() - 1;
         return latencies[idx];
     };
 
-    fmt::println("");
-    fmt::println("=== Vortex Echo Benchmark Results ===");
-    fmt::println("  Requests:      {}", num_requests);
-    fmt::println("  Duration:      {:.2f}s", total_s);
-    fmt::println("  Throughput:    {:.0f} req/s", num_requests / total_s);
-    fmt::println("  ---");
-    fmt::println("  Latency p50:   {:.1f} µs", percentile(0.50));
-    fmt::println("  Latency p90:   {:.1f} µs", percentile(0.90));
-    fmt::println("  Latency p99:   {:.1f} µs", percentile(0.99));
-    fmt::println("  Latency p999:  {:.1f} µs", percentile(0.999));
-    fmt::println("  Latency min:   {:.1f} µs", latencies.front());
-    fmt::println("  Latency max:   {:.1f} µs", latencies.back());
-    fmt::println("");
+    std::println("");
+    std::println("=== Vortex Echo Benchmark Results ===");
+    std::println("  Requests:      {}", num_requests);
+    std::println("  Duration:      {:.2f}s", total_s);
+    std::println("  Throughput:    {:.0f} req/s", static_cast<double>(num_requests) / total_s);
+    std::println("  ---");
+    std::println("  Latency p50:   {:.1f} µs", percentile(0.50));
+    std::println("  Latency p90:   {:.1f} µs", percentile(0.90));
+    std::println("  Latency p99:   {:.1f} µs", percentile(0.99));
+    std::println("  Latency p999:  {:.1f} µs", percentile(0.999));
+    std::println("  Latency min:   {:.1f} µs", latencies.front());
+    std::println("  Latency max:   {:.1f} µs", latencies.back());
+    std::println("");
 
     client.shutdown();
     return 0;

@@ -23,16 +23,6 @@ static auto format_labels(const std::vector<Label>& labels) -> std::string {
     return ss.str();
 }
 
-static auto escape_string(const std::string& s) -> std::string {
-    std::string out;
-    for (char c : s) {
-        if (c == '\\') out += "\\\\";
-        else if (c == '\n') out += "\\n";
-        else if (c == '"') out += "\\\"";
-        else out += c;
-    }
-    return out;
-}
 
 // ==========================================================================
 // Counter
@@ -167,7 +157,8 @@ Summary::Summary(std::string name, std::string help,
     , quantiles_(std::move(quantiles))
     , labels_(std::move(labels))
     , window_(window)
-    , samples_(1024) {  // Reserve space
+{
+    samples_.reserve(1024);
     std::sort(quantiles_.begin(), quantiles_.end());
 }
 Summary::~Summary() = default;
@@ -195,10 +186,13 @@ auto Summary::quantile(double q) const -> double {
     std::lock_guard lock(mutex_);
     if (samples_.empty()) return 0.0;
 
-    std::vector<double> sorted(samples_.begin(), samples_.end());
+    std::vector<double> sorted(samples_.size());
+    for (size_t i = 0; i < samples_.size(); ++i) {
+        sorted[i] = samples_[i];
+    }
     std::sort(sorted.begin(), sorted.end());
 
-    auto pos = static_cast<size_t>(q * sorted.size());
+    auto pos = static_cast<size_t>(q * static_cast<double>(sorted.size()));
     if (pos >= sorted.size()) pos = sorted.size() - 1;
     return sorted[pos];
 }

@@ -70,6 +70,7 @@ auto MigrationSender::acknowledge(uint16_t stream_id, uint64_t sequence) -> void
 }
 
 auto MigrationSender::drain_unacked() -> std::vector<Frame> {
+    drain_storage_.clear();
     std::vector<Frame> result;
 
     for (auto& s : streams_) {
@@ -81,21 +82,22 @@ auto MigrationSender::drain_unacked() -> std::vector<Frame> {
             s->frames.front().sequence,
             static_cast<uint16_t>(s->frames.size()));
 
+        drain_storage_.push_back(std::move(mig_payload));
         Frame mig_frame{};
         mig_frame.header.type = static_cast<uint8_t>(FrameType::kStreamMigrate);
         mig_frame.header.stream_id = s->stream_id;
-        mig_frame.header.length = static_cast<uint32_t>(mig_payload.size());
-        // Need to actually store the payload — for now, mark it
-        // In production, this would be a proper byte buffer
-        // (void)mig_payload;
+        mig_frame.header.length = static_cast<uint32_t>(drain_storage_.back().size()) & 0xFFFFFFu;
+        mig_frame.payload = std::span<const std::byte>(drain_storage_.back());
+        result.push_back(mig_frame);
 
         // Then drain all DATA frames
         for (auto& bf : s->frames) {
+            drain_storage_.push_back(bf.data);
             Frame f{};
             f.header.type = static_cast<uint8_t>(FrameType::kData);
             f.header.stream_id = s->stream_id;
-            f.header.length = static_cast<uint32_t>(bf.data.size());
-            f.payload = std::span<const std::byte>(bf.data);
+            f.header.length = static_cast<uint32_t>(drain_storage_.back().size()) & 0xFFFFFFu;
+            f.payload = std::span<const std::byte>(drain_storage_.back());
             result.push_back(f);
         }
 
@@ -120,27 +122,20 @@ auto MigrationSender::total_buffered() const noexcept -> size_t {
 // ==========================================================================
 
 auto MigrationReceiver::accept(uint16_t stream_id, uint64_t sequence) -> bool {
-    for (auto& s : streams_) {
-        if (s->last_sequence > 0 && s->last_sequence >= sequence) {
-            // Already seen — dedup
-            return false;
-        }
+    auto& state = streams_[stream_id];
+    if (state.seen && sequence <= state.last_sequence) {
+        return false;
     }
-    // Auto-create stream state
-    auto ss = std::make_unique<StreamState>();
-    ss->last_sequence = sequence;
-    streams_.push_back(std::move(ss));
+    state.seen = true;
+    state.last_sequence = sequence;
     return true;
 }
 
 auto MigrationReceiver::on_stream_migrate(uint16_t stream_id) -> void {
-    // Reset dedup state for this stream — new connection, new sequence space
-    for (auto& s : streams_) {
-        if (s->last_sequence > 0 && s->migration_count > 0) {
-            // This is a rough approximation; in production, use stream_id lookup
-        }
-    }
-    (void)stream_id;
+    auto& state = streams_[stream_id];
+    state.seen = false;
+    state.last_sequence = 0;
+    state.migration_count += 1;
 }
 
 auto MigrationReceiver::reset() -> void {
@@ -181,16 +176,18 @@ auto parse_stream_migrate_payload(std::span<const std::byte> payload)
         return h;
     }
 
-    h.stream_id = (static_cast<uint16_t>(payload[0]) << 8) |
-                  static_cast<uint16_t>(payload[1]);
+    h.stream_id = static_cast<uint16_t>(
+        (static_cast<uint16_t>(payload[0]) << 8) |
+        static_cast<uint16_t>(payload[1]));
 
     h.first_sequence = (static_cast<uint64_t>(payload[2]) << 24) |
                        (static_cast<uint64_t>(payload[3]) << 16) |
                        (static_cast<uint64_t>(payload[4]) << 8) |
                        static_cast<uint64_t>(payload[5]);
 
-    h.frame_count = (static_cast<uint16_t>(payload[6]) << 8) |
-                    static_cast<uint16_t>(payload[7]);
+    h.frame_count = static_cast<uint16_t>(
+        (static_cast<uint16_t>(payload[6]) << 8) |
+        static_cast<uint16_t>(payload[7]));
 
     return h;
 }

@@ -12,7 +12,7 @@ graph TB
         CH["Channel<br/>Connection Pool"]
         LB["LoadBalancer<br/>EWMA+Least-Pending"]
         CB["CircuitBreaker<br/>Sliding Window"]
-        NR["NameResolver<br/>Static/DNS/etcd/Consul"]
+        NR["NameResolver<br/>Static/DNS SRV/in-memory"]
         AL["AdaptiveLimiter<br/>Little's Law"]
         RT["Retry<br/>Exponential Backoff"]
     end
@@ -91,7 +91,7 @@ Users define RPC services in `.proto`-compatible IDL. The `vortex-codegen` tool 
 - **Channel**: manages a connection pool to a remote endpoint. Provides `call()` one-shot RPC with built-in retry, timeout, and circuit breaker.
 - **LoadBalancer**: weighted least-pending strategy. EWMA latency weighting ensures fast endpoints get more traffic.
 - **CircuitBreaker**: sliding-window error rate detection. Trips to OPEN when error rate exceeds threshold, probes with HALF_OPEN.
-- **NameResolver**: pluggable backends (static list, DNS SRV, etcd, Consul). Caches results with background refresh.
+- **NameResolver**: pluggable backends (static list, DNS SRV, in-memory registry). Caches results and can refresh in the background. etcd and Consul are not implemented.
 - **AdaptiveLimiter**: Little's Law-based (L = λW). Rejects requests when estimated in-flight exceeds configured maximum.
 - **Retry**: exponential backoff with jitter (±25%). Configurable max attempts.
 
@@ -193,9 +193,9 @@ graph LR
 
 | Decision | Rationale |
 |----------|-----------|
-| io_uring over epoll | Batch I/O eliminates per-event syscalls. p99 tail latency improves 57% at high QPS. |
-| constexpr offsets over reflection | Compile-time offset table beats runtime vtable/arena by 5-10x for field access. |
-| Shared-nothing over shared-state | Per-thread connection state eliminates lock contention. L3 cache misses drop 42%. |
+| io_uring over epoll | Batch I/O can reduce per-event syscalls. Measure on the target kernel before quoting a latency win. |
+| constexpr offsets over reflection | Compile-time offset tables avoid per-field vtables for known schemas. |
+| Shared-nothing over shared-state | Per-worker queues keep most scheduling local; cross-worker work uses steal/global queues. |
 | Big-endian wire format | Network byte order is big-endian. Saves byte-swap on most network hardware. |
 | HTTP/2-like framing | Proven design. Mature flow control semantics. Tooling compatibility. |
 | Copy-on-slice buffer | Zero-copy slicing for frame views. Ref-counting for safe shared ownership. |

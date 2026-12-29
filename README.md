@@ -1,125 +1,99 @@
 # Vortex RPC
 
-**High-performance C++23 RPC framework** — io_uring · zero-copy codec · lock-free concurrency · distributed governance
+**C++23 RPC framework** with a unary TCP runtime, a framed transport library, and a zero-copy codec.
 
-[![CI](https://github.com/nana0739/vortex/actions/workflows/ci.yml/badge.svg)](https://github.com/nana0739/vortex/actions/workflows/ci.yml)
+[![CI](https://github.com/prob-Avahh-real/vortex/actions/workflows/ci.yml/badge.svg)](https://github.com/prob-Avahh-real/vortex/actions/workflows/ci.yml)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-blue)](https://en.cppreference.com/w/cpp/23)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](LICENSE)
 
-Vortex is a from-scratch async RPC framework targeting <100μs p99 tail latency for distributed systems: trading gateways, real-time game backends, DB middleware, and ad bidding engines. It layers io_uring, zero-copy serialization, and shared-nothing coroutine scheduling under a familiar RPC surface.
+Vortex is a from-scratch C++23 RPC toolkit. The current runtime supports unary request/response over TCP, static and DNS-SRV service discovery, load balancing, retries, circuit breaking, and Prometheus metrics. Framing, flow control, multiplexing, and the codec are implemented as libraries with unit tests.
 
 ## Quick Start
 
 ```bash
-git clone https://github.com/nana0739/vortex.git
+git clone https://github.com/prob-Avahh-real/vortex.git
 cd vortex
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j "$(nproc)"
+ctest --test-dir build --output-on-failure
+```
+
+CMake will use installed GoogleTest / Google Benchmark when available, and otherwise fetch pinned upstream releases. vcpkg remains optional:
+
+```bash
 cmake -B build -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake
-cmake --build build -j $(nproc)
-cd build && ctest --output-on-failure
 ```
+
+## What is implemented
+
+| Area | Status |
+|------|--------|
+| Unary RPC client/server over TCP | Implemented and covered by `RpcServer.EchoRoundTrip` |
+| Static list, DNS SRV, in-memory registry | Implemented |
+| etcd / Consul discovery | Not implemented; no stub backends are exported |
+| Frame codec, parser, flow control, multiplexer | Implemented as libraries |
+| io_uring / epoll engines | Implemented; io_uring falls back to epoll if setup fails |
+| IDL codegen (`vortex-codegen`) | Built from source by CMake |
+| Streaming RPC | Unary fallback only; not a separate streaming protocol |
 
 ## Architecture
 
 ```
-Service IDL (.proto) → codegen → stub/skeleton
+Service IDL (.proto) → vortex-codegen → schema headers
         ↓
-RPC Runtime (channel / LB / retry / circuit breaker)
+RPC Runtime (client / server / channel / LB / retry / circuit breaker)
         ↓
-Transport (framing / multiplex / flow control / connection migration)
+Unary TCP framing: method_id(2) + payload_len(4) + payload
         ↓
-Zero-copy Codec (constexpr schema → O(1) field access)
+Transport libraries (frame / multiplex / flow control)
         ↓
-I/O Engine (io_uring SQPOLL / epoll fallback)
+Codec (constexpr schema + bounds-checked field access)
         ↓
-Buffer (slab allocator / RefCountedBuffer)
+I/O engines (io_uring with epoll fallback)
 ```
-
-## Key Design Decisions
-
-| Layer | Choice | Why |
-|-------|--------|-----|
-| I/O | io_uring SQPOLL | batched SQE/CQE via shared-memory ring buffer — O(1) syscalls vs epoll's O(events) |
-| Serialization | constexpr offset table | compile-time schema → direct `*(T*)(buf + offset)` — no vtable, no allocations |
-| Concurrency | shared-nothing + MPMC work-stealing | per-thread connection state → no global locks → L3 cache miss ↓42% |
-| Protocol | wire-level multiplexing | single TCP connection carries 65535 concurrent streams with per-stream flow control |
-| Flow control | stream-level WINDOW_UPDATE | prevents fast-sender from overwhelming slow-receiver (HTTP/2 style) |
-
-## Project Status
-
-**v0.2.0** — All 6 phases complete. Full RPC framework with documentation.
-
-| Phase | Description | Status |
-|-------|-------------|--------|
-| 0 | Skeleton: CMake, CI, coding standards, header API | ✅ |
-| 1 | I/O engine: io_uring + coroutine scheduler + buffer | ✅ |
-| 2 | Protocol: framing + multiplexer + flow control + connection migration | ✅ |
-| 3 | Codec: IDL parser + zero-copy codec + codegen + benchmarks | ✅ |
-| 4 | RPC Runtime: channel, LB, retry, circuit breaker, client/server | ✅ |
-| 5 | Distributed: name service, adaptive limiter, metrics, tracing | ✅ |
-| 6 | Docs, examples, perf report, Dockerfile, CHANGELOG | ✅ |
 
 ## Documentation
 
-- [Getting Started](docs/getting-started.md) — 5-minute echo server
-- [Architecture](docs/architecture.md) — Mermaid diagrams, threading model, data flow
-- [API Reference](docs/api.md) — Complete API with examples
-- [Performance Report](PERFORMANCE.md) — Benchmarks vs Protobuf/FlatBuffers/Cap'n Proto
+- [Getting Started](docs/getting-started.md)
+- [Architecture](docs/architecture.md)
+- [API Reference](docs/api.md)
+- [Performance Report](PERFORMANCE.md)
 
 ## Building & Testing
 
 ```bash
-# Prerequisites
-# - CMake 3.28+, Ninja, GCC 14 / Clang 18+
-# - vcpkg with gtest, benchmark, fmt, spdlog
+# Prerequisites: CMake 3.28+, Ninja, GCC 14+ or Clang 19+
 
-# Debug build with tests
 cmake -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug \
   -DVORTEX_BUILD_TESTS=ON \
-  -DVORTEX_BUILD_BENCHMARKS=OFF \
-  -DCMAKE_TOOLCHAIN_FILE=${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake
-cmake --build build && cd build && ctest
+  -DVORTEX_BUILD_BENCHMARKS=OFF
+cmake --build build -j "$(nproc)"
+ctest --test-dir build --output-on-failure
 
-# Release build with benchmarks
-cmake -B build-release -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DVORTEX_BUILD_BENCHMARKS=ON \
-  -DCMAKE_TOOLCHAIN_FILE=${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake
-cmake --build build-release
-./build-release/benchmarks/vortex_benchmarks
-
-# With sanitizers
-cmake -B build-asan -G Ninja \
-  -DVORTEX_USE_ASAN=ON \
-  -DVORTEX_USE_UBSAN=ON \
-  -DCMAKE_TOOLCHAIN_FILE=${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake
+# Sanitizers
+cmake -B build-asan -G Ninja -DVORTEX_USE_ASAN=ON -DVORTEX_USE_UBSAN=ON
+cmake --build build-asan -j "$(nproc)"
+ctest --test-dir build-asan --output-on-failure
 ```
+
+Clang 19+ is required with libstdc++ 14 because Clang 18 reports `__cpp_concepts=201907`, which hides `std::expected`.
 
 ## Directory Layout
 
 ```
 vortex/
-├── CMakeLists.txt              # Top-level build
-├── vcpkg.json                  # Dependencies
-├── Dockerfile                  # Reproducible build environment
-├── .github/workflows/ci.yml    # CI matrix: gcc/clang × sanitizers
-├── .devcontainer/              # VS Code dev container
+├── CMakeLists.txt
+├── cmake/Dependencies.cmake
+├── .github/workflows/ci.yml
 ├── docs/
-│   ├── architecture.md         # Full architecture with diagrams
-│   ├── api.md                  # Complete API reference
-│   └── getting-started.md      # Quick start guide
 ├── include/vortex/
-│   ├── buffer/                 # RefCountedBuffer, SlabAllocator
-│   ├── codec/                  # Schema, WireReader, WireWriter
-│   ├── io/                     # IEngine, Scheduler, lock-free queues
-│   ├── metrics/                # Prometheus Counter/Gauge/Histogram/Summary
-│   ├── rpc/                    # Channel, Client, Server, LB, CB, Limiter
-│   └── transport/              # Frame, Connection, Multiplexer, FlowControl
-├── src/                        # 18 implementation files
-├── tests/                      # 13 test files, 70+ test cases
-├── benchmarks/                 # 6 benchmark suites
-├── examples/                   # echo_demo, kv_store
-└── codegen/                    # IDL parser → C++ header generator
+├── src/
+├── tests/
+├── benchmarks/
+├── examples/
+└── codegen/
 ```
 
 ## License

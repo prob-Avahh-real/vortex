@@ -2,6 +2,16 @@
 
 All notable changes to the Vortex RPC framework.
 
+## [Unreleased]
+
+### Fixed
+- CI now configures without a preinstalled vcpkg tree and runs the full compiler/sanitizer matrix.
+- Removed the committed `vortex-codegen` binary; the generator is built from source.
+- Replaced DNS/etcd/Consul stub printers with real DNS SRV + in-memory discovery, and removed unimplemented backends from the public API.
+- Unary RPC client/server now exchange length-prefixed frames and pass an end-to-end echo test.
+- README badges and clone URLs now point at `prob-Avahh-real/vortex`.
+- `PERFORMANCE.md` only reports numbers produced by `benchmarks/vortex_benchmarks`.
+
 ## [v0.2.0] — 2026-06-21
 
 ### Added — Phase 1: I/O Engine

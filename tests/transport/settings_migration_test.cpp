@@ -59,10 +59,11 @@ TEST(MigrationSenderTest, RecordAndDrain) {
     EXPECT_FALSE(err);
 
     auto frames = sender.drain_unacked();
-    EXPECT_FALSE(frames.empty());
-    EXPECT_EQ(frames[0].header.stream_id, 1);
-    EXPECT_EQ(frames[0].header.type, static_cast<uint8_t>(FrameType::kData));
-    EXPECT_EQ(frames[0].payload.size(), 8);
+    ASSERT_GE(frames.size(), 2u);
+    EXPECT_EQ(frames[0].header.type, static_cast<uint8_t>(FrameType::kStreamMigrate));
+    EXPECT_EQ(frames[1].header.stream_id, 1);
+    EXPECT_EQ(frames[1].header.type, static_cast<uint8_t>(FrameType::kData));
+    EXPECT_EQ(frames[1].payload.size(), 8);
     EXPECT_EQ(sender.total_buffered(), 0);
 }
 
@@ -82,7 +83,8 @@ TEST(MigrationSenderTest, AcknowledgeRemovesFrame) {
     sender.acknowledge(1, 0);
 
     auto frames = sender.drain_unacked();
-    EXPECT_EQ(frames.size(), 1);
+    ASSERT_EQ(frames.size(), 2u);  // STREAM_MIGRATE + remaining DATA
+    EXPECT_EQ(frames[1].payload.size(), 4);
 }
 
 TEST(MigrationSenderTest, BufferLimit) {
@@ -105,7 +107,7 @@ TEST(MigrationReceiverTest, AcceptFirstTime) {
 
 TEST(MigrationReceiverTest, DedupSecondTime) {
     MigrationReceiver receiver;
-    receiver.accept(1, 5);
+    EXPECT_TRUE(receiver.accept(1, 5));
     EXPECT_FALSE(receiver.accept(1, 3));
     EXPECT_FALSE(receiver.accept(1, 5));
 }

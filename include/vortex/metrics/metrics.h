@@ -146,7 +146,7 @@ private:
     std::string help_;
     std::vector<double> quantiles_;
     std::vector<Label> labels_;
-    std::chrono::seconds window_;
+    [[maybe_unused]] std::chrono::seconds window_;
 
     // Simplified quantile: time-decaying EWMA + snapshot buffer
     // In production, use t-digest or HdrHistogram.
@@ -175,7 +175,7 @@ public:
 private:
     MetricsRegistry() = default;
 
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::vector<std::shared_ptr<Counter>> counters_;
     std::vector<std::shared_ptr<Gauge>> gauges_;
     std::vector<std::shared_ptr<Histogram>> histograms_;

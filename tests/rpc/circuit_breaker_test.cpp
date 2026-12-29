@@ -25,7 +25,7 @@ TEST(CircuitBreaker, TripOnHighErrorRate) {
 
     // Error rate = ~90% > 50% → should trip
     // Note: circuit opens only when allow_request() is called after threshold crossed
-    cb.allow_request();  // trigger state evaluation
+    (void)cb.allow_request();  // trigger state evaluation
     cb.report_result(false);  // pushes error
 
     // After enough failures, circuit should open

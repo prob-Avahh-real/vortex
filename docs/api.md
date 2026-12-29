@@ -118,7 +118,7 @@ if (result.has_value()) {
 auto result = client.call("SlowMethod", request_bytes,
                           std::chrono::milliseconds(5000));
 
-// Streaming (Phase 4 stub)
+// Streaming API currently delegates to unary call().
 auto stream = client.call_server_stream("WatchUpdates", request_bytes);
 ```
 
@@ -339,7 +339,7 @@ int main() {
 
     if (result.has_value()) {
         std::string response(result->begin(), result->end());
-        fmt::println("Response: {}", response);
+        std::println("Response: {}", response);
     }
 
     client.shutdown();

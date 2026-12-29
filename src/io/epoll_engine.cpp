@@ -1,5 +1,6 @@
 #include <vortex/io/epoll_engine.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <sys/epoll.h>
@@ -160,7 +161,8 @@ auto EpollEngine::wait_completions(std::span<IoCompletion> out,
     }
 
     auto max_events = std::min(config_.max_events, static_cast<int>(out.size()));
-    std::vector<epoll_event> events(max_events);
+    if (max_events <= 0) return 0;
+    std::vector<epoll_event> events(static_cast<size_t>(max_events));
     int completed = 0;
     int effective_timeout = (timeout_ms < 0) ? config_.epoll_timeout_ms : timeout_ms;
 
@@ -175,44 +177,46 @@ auto EpollEngine::wait_completions(std::span<IoCompletion> out,
         }
 
         for (int i = 0; i < nfds && completed < static_cast<int>(out.size()); ++i) {
-            auto& ev = events[i];
+            auto& ev = events[static_cast<size_t>(i)];
 
             // Check if this is the eventfd wakeup
             if (ev.data.fd == event_fd_) {
                 uint64_t val;
-                ::read(event_fd_, &val, sizeof(val));  // consume wakeup
+                auto nread = ::read(event_fd_, &val, sizeof(val));  // consume wakeup
+                (void)nread;
                 continue;
             }
 
-            out[completed].fd = ev.data.fd;
-            out[completed].user_data = ev.data.ptr;
-            out[completed].result = 0;  // will be filled below
-            out[completed].bytes_transferred = 0;
+            auto slot = static_cast<size_t>(completed);
+            out[slot].fd = ev.data.fd;
+            out[slot].user_data = ev.data.ptr;
+            out[slot].result = 0;  // will be filled below
+            out[slot].bytes_transferred = 0;
 
             // Determine what happened
             if (ev.events & (EPOLLIN | EPOLLHUP)) {
                 // Find the fd state and read
                 auto it = fd_states_.find(ev.data.fd);
                 if (it != fd_states_.end() && !it->second->read_buffer.empty()) {
-                    out[completed].bytes_transferred = it->second->read_buffer.size();
+                    out[slot].bytes_transferred = it->second->read_buffer.size();
                 }
             } else if (ev.events & EPOLLOUT) {
                 // Find the fd state and get write result
                 auto it = fd_states_.find(ev.data.fd);
                 if (it != fd_states_.end()) {
-                    out[completed].bytes_transferred = it->second->write_buffer.size();
+                    out[slot].bytes_transferred = it->second->write_buffer.size();
                 }
             }
 
             if (ev.events & EPOLLERR) {
-                out[completed].result = -EIO;
+                out[slot].result = -EIO;
             }
 
             completed++;
         }
     }
 
-    pending_.fetch_sub(completed, std::memory_order_release);
+    pending_.fetch_sub(static_cast<size_t>(completed), std::memory_order_release);
     return completed;
 }
 

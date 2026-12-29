@@ -38,9 +38,9 @@ using namespace vortex::transport;
 // Demonstrates the complete Phase 0-2 transport stack.
 //
 // Build:
-//   g++ -std=c++23 -I include echo_server.cpp src/transport/frame.cpp \
-//       src/transport/flow_control.cpp src/transport/multiplexer.cpp \
-//       src/buffer/ref_counted_buffer.cpp src/buffer/slab_allocator.cpp \
+//   g++ -std=c++23 -I include echo_server.cpp src/transport/frame.cpp
+//       src/transport/flow_control.cpp src/transport/multiplexer.cpp
+//       src/buffer/ref_counted_buffer.cpp src/buffer/slab_allocator.cpp
 //       -o echo_server -lpthread
 //
 // Test:
@@ -52,9 +52,7 @@ using namespace vortex::transport;
 // ==========================================================================
 
 static constexpr size_t kRecvBufSize = 65536;
-static constexpr size_t kSendBufSize = 65536;
 static constexpr int kBacklog = 128;
-static constexpr uint16_t kControlStreamId = 0;
 
 static std::atomic<bool> g_running{true};
 
@@ -95,7 +93,7 @@ static void handle_frame(EchoConnection& conn, const Frame& frame) {
                 ss.flow = std::make_unique<StreamFlowControl>(
                     StreamFlowControl::kInitialWindow);
             }
-            ss.flow->on_data_received(frame.payload.size());
+            (void)ss.flow->on_data_received(frame.payload.size());
 
             // Echo: build DATA frame with same payload
             if (!frame.payload.empty()) {
@@ -189,7 +187,7 @@ static void handle_frame(EchoConnection& conn, const Frame& frame) {
         case FrameType::kSettings: {
             if (!frame.header.has_flag(FrameFlags::kAck)) {
                 // Parse and apply peer settings
-                auto peer = Settings::decode(frame.payload);
+                (void)Settings::decode(frame.payload);
                 // Reply with empty SETTINGS+ACK
                 std::array<std::byte, 0> empty{};
                 auto ack = FrameBuilder::build_settings(empty, true);
@@ -213,7 +211,7 @@ static void handle_frame(EchoConnection& conn, const Frame& frame) {
         // --- STREAM_RESET: clean up stream ---
         case FrameType::kStreamReset: {
             conn.streams.erase(sid);
-            conn.mux.close_stream(sid);
+            (void)conn.mux.close_stream(sid);
             break;
         }
 
@@ -304,7 +302,7 @@ static void serve_connection(int client_fd) {
             // Remove written bytes from buffer
             conn.send_buffer.erase(
                 conn.send_buffer.begin(),
-                conn.send_buffer.begin() + static_cast<size_t>(written));
+                conn.send_buffer.begin() + static_cast<std::ptrdiff_t>(written));
         }
     }
 

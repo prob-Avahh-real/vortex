@@ -13,7 +13,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     # Compilers
     g++-14 gcc-14 \
-    clang-18 clang-tidy-18 clang-format-18 \
+    clang-19 clang-tidy-19 clang-format-18 \
     # Build system
     cmake ninja-build make \
     # Version control
@@ -28,9 +28,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Set GCC 14 as default
 RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 && \
     update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100 && \
-    update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100 && \
-    update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100 && \
-    update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-18 100 && \
+    update-alternatives --install /usr/bin/clang clang /usr/bin/clang-19 100 && \
+    update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-19 100 && \
+    update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-19 100 && \
     update-alternatives --install /usr/bin/clang-format clang-format /usr/bin/clang-format-18 100
 
 # Install vcpkg
@@ -40,9 +40,7 @@ RUN git clone --depth=1 https://github.com/Microsoft/vcpkg.git /opt/vcpkg && \
 # Install Vortex dependencies via vcpkg
 RUN /opt/vcpkg/vcpkg install \
     gtest \
-    benchmark \
-    fmt \
-    spdlog
+    benchmark
 
 ENV VCPKG_ROOT=/opt/vcpkg
 ENV CMAKE_TOOLCHAIN_FILE=/opt/vcpkg/scripts/buildsystems/vcpkg.cmake

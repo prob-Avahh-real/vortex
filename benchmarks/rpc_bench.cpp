@@ -3,6 +3,7 @@
 #include <vortex/rpc/load_balancer.h>
 #include <vortex/rpc/circuit_breaker.h>
 
+#include <array>
 #include <chrono>
 
 using namespace vortex::rpc;
@@ -64,4 +65,3 @@ static void BM_CircuitBreakerAllowRequest(benchmark::State& state) {
 }
 BENCHMARK(BM_CircuitBreakerAllowRequest);
 
-BENCHMARK_MAIN();

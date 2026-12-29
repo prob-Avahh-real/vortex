@@ -193,7 +193,7 @@ class WorkStealingQueue {
 
     alignas(64) std::atomic<size_t> top_{0};     // Private end (owner reads/writes)
     alignas(64) std::atomic<size_t> bottom_{0};   // Public end (thieves steal from here)
-    T buffer_[Size];
+    T buffer_[Size]{};
 
 public:
     WorkStealingQueue() = default;
@@ -216,7 +216,11 @@ public:
     }
 
     auto pop() noexcept -> std::optional<T> {
-        auto b = bottom_.load(std::memory_order_relaxed) - 1;
+        auto current_bottom = bottom_.load(std::memory_order_relaxed);
+        if (current_bottom == 0) {
+            return std::nullopt;
+        }
+        auto b = current_bottom - 1;
         bottom_.store(b, std::memory_order_relaxed);
 
         // Ensure bottom store happens before top load.

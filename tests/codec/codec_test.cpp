@@ -67,43 +67,43 @@ TEST(CodecSchema, TotalSize) {
 
 TEST(WireWriter, WriteAndReadInt32) {
     std::array<std::byte, 16> buf{};
-    WireWriter<decltype(kTradeSchema)> writer(buf);
+    WireWriter<decltype(kTradeSchema)> writer(kTradeSchema, buf);
     writer.set_int32(1, 42);
 
-    auto reader = WireReader<decltype(kTradeSchema)>::from(buf);
+    auto reader = WireReader<decltype(kTradeSchema)>::from(kTradeSchema, buf);
     EXPECT_EQ(reader.field<1>().as_int32(), 42);
 }
 
 TEST(WireWriter, WriteAndReadDouble) {
     std::array<std::byte, 16> buf{};
-    WireWriter<decltype(kTradeSchema)> writer(buf);
+    WireWriter<decltype(kTradeSchema)> writer(kTradeSchema, buf);
     writer.set_double(2, 99.95);
 
-    auto reader = WireReader<decltype(kTradeSchema)>::from(buf);
+    auto reader = WireReader<decltype(kTradeSchema)>::from(kTradeSchema, buf);
     EXPECT_DOUBLE_EQ(reader.field<2>().as_double(), 99.95);
 }
 
 TEST(WireWriter, WriteAndReadBool) {
     std::array<std::byte, 13> buf{};
-    WireWriter<decltype(kOrderSchema)> writer(buf);
+    WireWriter<decltype(kOrderSchema)> writer(kOrderSchema, buf);
     writer.set_bool(3, true);
 
-    auto reader = WireReader<decltype(kOrderSchema)>::from(buf);
+    auto reader = WireReader<decltype(kOrderSchema)>::from(kOrderSchema, buf);
     EXPECT_TRUE(reader.field<3>().as_bool());
 
     writer.set_bool(3, false);
-    auto reader2 = WireReader<decltype(kOrderSchema)>::from(buf);
+    auto reader2 = WireReader<decltype(kOrderSchema)>::from(kOrderSchema, buf);
     EXPECT_FALSE(reader2.field<3>().as_bool());
 }
 
 TEST(WireWriter, MultipleFields) {
     std::array<std::byte, 16> buf{};
-    WireWriter<decltype(kTradeSchema)> writer(buf);
+    WireWriter<decltype(kTradeSchema)> writer(kTradeSchema, buf);
     writer.set_int32(1, 100);
     writer.set_double(2, 3.14);
     writer.set_int32(3, 200);
 
-    auto reader = WireReader<decltype(kTradeSchema)>::from(buf);
+    auto reader = WireReader<decltype(kTradeSchema)>::from(kTradeSchema, buf);
     EXPECT_EQ(reader.field<1>().as_int32(), 100);
     EXPECT_DOUBLE_EQ(reader.field<2>().as_double(), 3.14);
     EXPECT_EQ(reader.field<3>().as_int32(), 200);
@@ -115,18 +115,18 @@ TEST(WireWriter, MultipleFields) {
 
 TEST(WireWriter, WriteAndReadString) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kOrderSchema)> writer(buf);
+    WireWriter<decltype(kOrderSchema)> writer(kOrderSchema, buf);
 
     std::string_view sym = "AAPL";
     EXPECT_TRUE(writer.set_string(1, sym));
 
-    auto reader = WireReader<decltype(kOrderSchema)>::from(buf);
+    auto reader = WireReader<decltype(kOrderSchema)>::from(kOrderSchema, buf);
     EXPECT_EQ(reader.field<1>().as_string(), "AAPL");
 }
 
 TEST(WireWriter, StringLengthPrefix) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kOrderSchema)> writer(buf);
+    WireWriter<decltype(kOrderSchema)> writer(kOrderSchema, buf);
 
     writer.set_string(1, "Hello, Vortex!");
     // Verify 4-byte length prefix at offset 0
@@ -137,10 +137,10 @@ TEST(WireWriter, StringLengthPrefix) {
 
 TEST(WireWriter, EmptyString) {
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kOrderSchema)> writer(buf);
+    WireWriter<decltype(kOrderSchema)> writer(kOrderSchema, buf);
 
     writer.set_string(1, "");
-    auto reader = WireReader<decltype(kOrderSchema)>::from(buf);
+    auto reader = WireReader<decltype(kOrderSchema)>::from(kOrderSchema, buf);
     EXPECT_EQ(reader.field<1>().as_string(), "");
 }
 
@@ -153,9 +153,9 @@ TEST(WireWriter, Int8Types) {
         FieldDescriptor{"val", FieldType::kInt8, 0, 1, 1},
     }, 1};
     std::array<std::byte, 1> buf{};
-    WireWriter<decltype(kSchema)> writer(buf);
+    WireWriter<decltype(kSchema)> writer(kSchema, buf);
     writer.set_int8(1, -128);
-    auto reader = WireReader<decltype(kSchema)>::from(buf);
+    auto reader = WireReader<decltype(kSchema)>::from(kSchema, buf);
     EXPECT_EQ(reader.field<1>().as_int8(), -128);
 }
 
@@ -164,9 +164,9 @@ TEST(WireWriter, Int16Types) {
         FieldDescriptor{"val", FieldType::kInt16, 0, 2, 1},
     }, 2};
     std::array<std::byte, 2> buf{};
-    WireWriter<decltype(kSchema)> writer(buf);
+    WireWriter<decltype(kSchema)> writer(kSchema, buf);
     writer.set_int16(1, -32768);
-    auto reader = WireReader<decltype(kSchema)>::from(buf);
+    auto reader = WireReader<decltype(kSchema)>::from(kSchema, buf);
     EXPECT_EQ(reader.field<1>().as_int16(), -32768);
 }
 
@@ -177,12 +177,12 @@ TEST(WireWriter, UintTypes) {
         FieldDescriptor{"u32", FieldType::kUint32, 3, 4, 3},
     }, 7};
     std::array<std::byte, 7> buf{};
-    WireWriter<decltype(kSchema)> writer(buf);
+    WireWriter<decltype(kSchema)> writer(kSchema, buf);
     writer.set_uint8(1, 255);
     writer.set_uint16(2, 65535);
     writer.set_uint32(3, 4294967295u);
 
-    auto reader = WireReader<decltype(kSchema)>::from(buf);
+    auto reader = WireReader<decltype(kSchema)>::from(kSchema, buf);
     EXPECT_EQ(reader.field<1>().as_uint8(), 255);
     EXPECT_EQ(reader.field<2>().as_uint16(), 65535);
     EXPECT_EQ(reader.field<3>().as_uint32(), 4294967295u);
@@ -193,9 +193,9 @@ TEST(WireWriter, Float) {
         FieldDescriptor{"val", FieldType::kFloat, 0, 4, 1},
     }, 4};
     std::array<std::byte, 4> buf{};
-    WireWriter<decltype(kSchema)> writer(buf);
+    WireWriter<decltype(kSchema)> writer(kSchema, buf);
     writer.set_float(1, 3.14159f);
-    auto reader = WireReader<decltype(kSchema)>::from(buf);
+    auto reader = WireReader<decltype(kSchema)>::from(kSchema, buf);
     EXPECT_NEAR(reader.field<1>().as_float(), 3.14159f, 0.00001f);
 }
 
@@ -205,14 +205,14 @@ TEST(WireWriter, Float) {
 
 TEST(WireWriter, MissingFieldReturnsFalse) {
     std::array<std::byte, 16> buf{};
-    WireWriter<decltype(kTradeSchema)> writer(buf);
+    WireWriter<decltype(kTradeSchema)> writer(kTradeSchema, buf);
     EXPECT_FALSE(writer.set_int32(99, 42));  // Field 99 doesn't exist
 }
 
 TEST(WireWriter, OutOfBoundsBuffer) {
     // Buffer too small — offset check should catch it
     std::array<std::byte, 1> buf{};
-    WireWriter<decltype(kTradeSchema)> writer(buf);
+    WireWriter<decltype(kTradeSchema)> writer(kTradeSchema, buf);
     EXPECT_FALSE(writer.set_double(2, 1.0));  // offset 4 + 8 > 1
 }
 
@@ -225,10 +225,10 @@ TEST(WireWriter, EnumField) {
         FieldDescriptor{"status", FieldType::kEnum, 0, 4, 1},
     }, 4};
     std::array<std::byte, 4> buf{};
-    WireWriter<decltype(kSchema)> writer(buf);
+    WireWriter<decltype(kSchema)> writer(kSchema, buf);
     writer.set_enum(1, 2);  // enum value 2
 
-    auto reader = WireReader<decltype(kSchema)>::from(buf);
+    auto reader = WireReader<decltype(kSchema)>::from(kSchema, buf);
     EXPECT_EQ(reader.field<1>().as_enum(), 2);
 }
 
@@ -241,14 +241,14 @@ TEST(WireWriter, AddRepeatedInt32) {
         FieldDescriptor{"items", FieldType::kRepeated, 0, 0, 1},
     }, 64};
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kSchema)> writer(buf);
+    WireWriter<decltype(kSchema)> writer(kSchema, buf);
 
     EXPECT_TRUE(writer.add_repeated<int32_t>(1, 10));
     EXPECT_TRUE(writer.add_repeated<int32_t>(1, 20));
     EXPECT_TRUE(writer.add_repeated<int32_t>(1, 30));
 
     // Verify count
-    auto reader = WireReader<decltype(kSchema)>::from(buf);
+    auto reader = WireReader<decltype(kSchema)>::from(kSchema, buf);
     EXPECT_EQ(reader.field<1>().repeated_count(), 3u);
     EXPECT_EQ(reader.field<1>().repeated_at<int32_t>(0), 10);
     EXPECT_EQ(reader.field<1>().repeated_at<int32_t>(1), 20);
@@ -275,7 +275,7 @@ TEST(CodecRoundTrip, AllFixedTypes) {
     }, 43};
 
     std::array<std::byte, 64> buf{};
-    WireWriter<decltype(kAllSchema)> writer(buf);
+    WireWriter<decltype(kAllSchema)> writer(kAllSchema, buf);
 
     writer.set_bool(1, true);
     writer.set_int8(2, -100);
@@ -289,7 +289,7 @@ TEST(CodecRoundTrip, AllFixedTypes) {
     writer.set_float(10, 2.71828f);
     writer.set_double(11, 1.41421356237);
 
-    auto reader = WireReader<decltype(kAllSchema)>::from(buf);
+    auto reader = WireReader<decltype(kAllSchema)>::from(kAllSchema, buf);
 
     EXPECT_EQ(reader.field<1>().as_bool(), true);
     EXPECT_EQ(reader.field<2>().as_int8(), -100);
@@ -352,10 +352,10 @@ constexpr Schema<7> kOrderSchema{{
 }}  // namespace vortex::example
 
 TEST(GeneratedCodeIntegration, OrderSchemaRoundTrip) {
-    using namespace vortex::example;
+    using vortex::example::kOrderSchema;
 
     std::array<std::byte, 128> buf{};
-    WireWriter<decltype(kOrderSchema)> writer(buf);
+    WireWriter<decltype(kOrderSchema)> writer(kOrderSchema, buf);
 
     writer.set_string(1, "AAPL");
     writer.set_double(2, 150.25);
@@ -365,7 +365,7 @@ TEST(GeneratedCodeIntegration, OrderSchemaRoundTrip) {
     writer.set_uint32(6, 1718841600u);
     writer.set_bool(7, true);
 
-    auto reader = WireReader<decltype(kOrderSchema)>::from(buf);
+    auto reader = WireReader<decltype(kOrderSchema)>::from(kOrderSchema, buf);
 
     EXPECT_EQ(reader.field<1>().as_string(), "AAPL");
     EXPECT_DOUBLE_EQ(reader.field<2>().as_double(), 150.25);

@@ -3,9 +3,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -54,7 +58,7 @@ public:
     // Add a static endpoint (host:port).
     auto add_static_endpoint(const std::string& address) -> void;
 
-    // Set a name resolver backend (etcd, Consul, DNS SRV).
+    // Set a name resolver backend (static list, DNS SRV, in-memory registry).
     auto set_resolver_backend(std::unique_ptr<NameResolverBackend> backend) -> void;
 
     // Start background resolution and connection setup.
@@ -125,6 +129,9 @@ public:
     // Start listening and processing requests.
     [[nodiscard]] auto start() -> Error;
 
+    // Actual bound port. Useful when Config::port is 0.
+    [[nodiscard]] auto bound_port() const noexcept -> uint16_t { return bound_port_; }
+
     // Graceful shutdown.
     auto shutdown() -> void;
 
@@ -142,7 +149,8 @@ private:
     auto handle_connection(int client_fd) -> void;
 
     Config config_;
-    int listen_fd_ = -1;
+    std::atomic<int> listen_fd_{-1};
+    uint16_t bound_port_ = 0;
     ServiceHandler handler_;
     std::atomic<bool> running_{false};
     std::vector<std::thread> io_threads_;

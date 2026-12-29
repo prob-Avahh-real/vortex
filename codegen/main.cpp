@@ -57,6 +57,12 @@ int main(int argc, char* argv[]) {
     }
 
     auto& file = *result;
+    {
+        std::string base = input_file;
+        auto slash = base.find_last_of('/');
+        if (slash != std::string::npos) base = base.substr(slash + 1);
+        file.file_name = base;
+    }
 
     // Generate C++
     if (lang == "cpp") {

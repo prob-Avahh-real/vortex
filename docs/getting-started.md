@@ -2,26 +2,25 @@
 
 ## Prerequisites
 
-- **Compiler**: GCC 14+ or Clang 18+ with C++23 support
+- **Compiler**: GCC 14+ or Clang 19+ with C++23 support
 - **Build**: CMake 3.28+, Ninja (recommended)
-- **Package Manager**: vcpkg (for dependencies)
-- **OS**: Linux 5.19+ (for io_uring), or any Linux/macOS (epoll/kqueue)
+- **Package Manager**: optional vcpkg; otherwise CMake fetches GoogleTest and Google Benchmark
+- **OS**: Linux 5.19+ (for io_uring), or Linux with epoll fallback
 
 ## Install Dependencies
 
+A clean checkout does not require a package manager. If you prefer vcpkg:
+
 ```bash
-# Install vcpkg
 git clone https://github.com/Microsoft/vcpkg.git ~/vcpkg
 cd ~/vcpkg && ./bootstrap-vcpkg.sh
-
-# Install required packages
-~/vcpkg/vcpkg install gtest benchmark fmt spdlog
+~/vcpkg/vcpkg install gtest benchmark
 ```
 
 ## Clone and Build
 
 ```bash
-git clone https://github.com/nana0739/vortex.git
+git clone https://github.com/prob-Avahh-real/vortex.git
 cd vortex
 
 # Configure
@@ -29,8 +28,7 @@ cmake -B build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DVORTEX_BUILD_TESTS=ON \
   -DVORTEX_BUILD_BENCHMARKS=ON \
-  -DVORTEX_BUILD_EXAMPLES=ON \
-  -DCMAKE_TOOLCHAIN_FILE=${HOME}/vcpkg/scripts/buildsystems/vcpkg.cmake
+  -DVORTEX_BUILD_EXAMPLES=ON
 
 # Build
 cmake --build build -j $(nproc)
@@ -66,9 +64,7 @@ service EchoService {
 ### 2. Generate Vortex code
 
 ```bash
-cd codegen
-g++ -std=c++23 -I. parser.cpp cpp_generator.cpp main.cpp -o vortex-codegen
-./vortex-codegen --lang=cpp --out=../examples/ echo.proto
+./build/codegen/vortex-codegen --lang=cpp --out=../examples/ echo.proto
 ```
 
 ### 3. Write the server

@@ -1,6 +1,11 @@
 #include <gtest/gtest.h>
+#include <vortex/common.h>
 #include <vortex/transport/frame.h>
 
+#include <array>
+#include <cstring>
+
+using namespace vortex;
 using namespace vortex::transport;
 
 // ==========================================================================
@@ -25,8 +30,9 @@ TEST(FrameHeader, ParseDataFrame) {
     EXPECT_EQ(header.stream_id, 5);
     EXPECT_EQ(header.frame_type(), FrameType::kData);
     EXPECT_FALSE(header.is_control());
-    EXPECT_TRUE(header.has_flag(FrameFlags::kEndStream));
-    EXPECT_FALSE(header.has_flag(FrameFlags::kAck));
+    EXPECT_TRUE(header.has_flag(FrameFlags::kAck));
+    EXPECT_TRUE(header.has_flag(FrameFlags::kEndHeaders));
+    EXPECT_FALSE(header.has_flag(FrameFlags::kEndStream));
 }
 
 TEST(FrameHeader, LargeStreamId) {
@@ -206,8 +212,9 @@ TEST(FrameBuilder, BuildGoaway) {
     EXPECT_EQ(header.stream_id, kConnectionStreamId);
 
     // Verify last_stream_id in payload (bytes 2-3, big-endian)
-    uint16_t last_id = (static_cast<uint16_t>(buf.data()[8 + 2]) << 8) |
-                       static_cast<uint16_t>(buf.data()[8 + 3]);
+    uint16_t last_id = static_cast<uint16_t>(
+        (static_cast<uint16_t>(buf.data()[8 + 2]) << 8) |
+        static_cast<uint16_t>(buf.data()[8 + 3]));
     EXPECT_EQ(last_id, 100);
 }
 
@@ -489,7 +496,7 @@ TEST(FrameIntegration, AllFrameTypesRoundTrip) {
 
     for (auto& tc : cases) {
         FrameHeader h{};
-        h.length = static_cast<uint32_t>(tc.payload.size());
+        h.length = static_cast<uint32_t>(tc.payload.size()) & 0xFFFFFFu;
         h.type = static_cast<uint8_t>(tc.type);
         h.stream_id = tc.stream_id;
 

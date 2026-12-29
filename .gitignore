@@ -7,3 +7,21 @@ build*/
 .DS_Store
 cmake-build-*
 compile_commands.json
+.cache/
+CMakeUserPresets.json
+
+# Build artifacts that must never be committed
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+vortex-codegen
+codegen/vortex-codegen
+codegen/*.vortex.h
+
+# Benchmark / coverage output
+vortex_perf.json
+massif.out
+perf.data
+*.svg

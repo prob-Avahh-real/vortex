@@ -3,6 +3,7 @@
 #include <vortex/metrics/metrics.h>
 
 #include <iostream>
+#include <map>
 #include <string>
 
 // ==========================================================================
@@ -44,7 +45,7 @@ static auto handle_request(uint16_t method_id, std::span<const std::byte> reques
     -> std::vector<std::byte> {
     switch (method_id) {
         case kMethodPut: {
-            auto reader = WireReader<decltype(kPutSchema)>::from(request);
+            auto reader = WireReader<decltype(kPutSchema)>::from(kPutSchema, request);
             std::string key(reader.field<1>().as_string());
             std::string value(reader.field<2>().as_string());
             g_store[key] = value;
@@ -52,7 +53,7 @@ static auto handle_request(uint16_t method_id, std::span<const std::byte> reques
             return {};  // Empty = success
         }
         case kMethodGet: {
-            auto reader = WireReader<decltype(kGetSchema)>::from(request);
+            auto reader = WireReader<decltype(kGetSchema)>::from(kGetSchema, request);
             std::string key(reader.field<1>().as_string());
             auto it = g_store.find(key);
             if (it != g_store.end()) {
@@ -66,7 +67,7 @@ static auto handle_request(uint16_t method_id, std::span<const std::byte> reques
             return {};  // Empty = not found
         }
         case kMethodDelete: {
-            auto reader = WireReader<decltype(kGetSchema)>::from(request);
+            auto reader = WireReader<decltype(kGetSchema)>::from(kGetSchema, request);
             std::string key(reader.field<1>().as_string());
             g_store.erase(std::string(key));
             std::cout << "KV: DELETE " << key << "\n";

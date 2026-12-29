@@ -1,6 +1,7 @@
 #include "cpp_generator.h"
 
 #include <algorithm>
+#include <cctype>
 #include <sstream>
 
 namespace vortex::idl {
@@ -50,7 +51,11 @@ auto CppGenerator::gen_header_prologue(const FileAst& file) -> void {
         guard += (c == '.' ? '_' : static_cast<char>(std::toupper(c)));
     }
     for (char c : file.file_name) {
-        guard += (c == '.' ? '_' : static_cast<char>(std::toupper(c)));
+        if (std::isalnum(static_cast<unsigned char>(c)) != 0) {
+            guard += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        } else {
+            guard += '_';
+        }
     }
     guard += "_H_";
 
@@ -105,6 +110,7 @@ auto CppGenerator::gen_footer() -> void {
 // ==========================================================================
 
 auto CppGenerator::gen_enum(const EnumDef& e, const std::string& scope) -> void {
+    (void)scope;
     emit(0, "enum class " + e.name + " : int32_t {");
     for (size_t i = 0; i < e.values.size(); ++i) {
         auto& v = e.values[i];
@@ -156,6 +162,7 @@ auto CppGenerator::gen_message(const MessageDef& msg, const std::string& scope) 
 auto CppGenerator::gen_message_schema(const MessageDef& msg,
                                        const std::string& /*scope*/,
                                        const std::string& full_name) -> void {
+    (void)full_name;
     if (msg.fields.empty()) {
         // Empty message — emit minimal schema
         auto schema_name = "k" + msg.name + "Schema";

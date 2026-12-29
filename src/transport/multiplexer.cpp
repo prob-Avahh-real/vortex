@@ -32,7 +32,7 @@ auto StreamMultiplexer::on_frame(const Frame& frame) -> Error {
     }
 
     if (frame.header.type == static_cast<uint8_t>(FrameType::kData)) {
-        it->second->flow.on_data_received(frame.payload.size());
+        (void)it->second->flow.on_data_received(frame.payload.size());
     } else if (frame.header.type == static_cast<uint8_t>(FrameType::kWindowUpdate)) {
         // Parse WINDOW_UPDATE increment from payload
         (void)frame.payload;
